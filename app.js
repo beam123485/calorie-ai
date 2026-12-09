@@ -663,9 +663,11 @@ function renderAdd() {
   const b = ADD.sh.body, m = ADD.mode;
   try { localStorage.setItem('imyang.mode', m); } catch {}
   const noAI = !aiReady() && (m === 'photo' || m === 'text');
-  b.innerHTML = `<div class="modes">${MODES.map(([v, ic, l]) => `<button data-mode="${v}" aria-pressed="${v === m}">${icon(ic)}${l}</button>`).join('')}</div>
+  const ap = ADD.appendTo, apK = ap ? Math.round(sumNut(ap.items.map(itemNut)).kcal) : 0;
+  b.innerHTML = `${ap ? `<button class="append-bar" id="apBack">${icon('left')}<span><b>กลับไปที่มื้อนี้</b><small>${ap.items.length} รายการ · ${fmt(apK)} kcal · เลือกวิธีเพิ่มด้านล่าง</small></span></button>` : ''}<div class="modes">${MODES.map(([v, ic, l]) => `<button data-mode="${v}" aria-pressed="${v === m}">${icon(ic)}${l}</button>`).join('')}</div>
     ${quickPicksHTML(ADD.meal)}${noAI ? `<div class="note info" style="margin-bottom:12px">ใส่ Gemini API key ของคุณก่อน (ฟรี ใช้เวลา 1 นาที) จึงจะถ่ายรูปให้ AI ได้ <button class="btn line" id="goAI" style="margin-top:10px;width:100%">${icon('key')} ใส่ API key</button></div>` : ''}<div id="addBody"></div>`;
   $$('[data-mode]', b).forEach(x => x.onclick = () => { ADD.mode = x.dataset.mode; renderAdd(); });
+  $('#apBack')?.addEventListener('click', () => { stopScanner(); RV = ADD.appendTo; ADD.appendTo = null; ADD.sh.setTitle(RV.gid ? 'แก้ไขรายการ' : 'มื้อนี้'); renderReview(); });
   $$('[data-qp]', b).forEach(x => x.onclick = () => reuseGroup(QP[+x.dataset.qp]));
   $('#goAI')?.addEventListener('click', () => { ADD.sh.close(); openAISettings(); });
   ({ photo: addPhoto, text: addText, search: addSearch, barcode: addBarcode, quick: addQuick })[m]($('#addBody'));
@@ -860,6 +862,20 @@ async function lookupBarcode(code) {
 let RV = null;
 function openReview(o) {
   stopScanner();
+  if (ADD?.appendTo) {   // กำลังเพิ่มรายการเข้ามื้อเดิม → รวมเข้าด้วยกัน
+    const base = ADD.appendTo; ADD.appendTo = null;
+    base.items = base.items.concat(o.items || []);
+    if (!base.photo && o.photo) { base.photo = o.photo; base.big = o.big; base.hash = o.hash; }
+    else if (o.photo) (base.extraPhotos ||= []).push(o.photo);
+    if (o.assumptions?.length) base.assumptions = (base.assumptions || []).concat(o.assumptions);
+    if (!base.tip && o.tip) base.tip = o.tip;
+    if (o.src === 'ai' && base.src !== 'ai') base.src = 'mixed';
+    if (!base.titleEdited) base.title = [...new Set(base.items.map(i => i.name))].slice(0, 3).join(' + ') + (base.items.length > 3 ? ` +${base.items.length - 3}` : '');
+    base.recalcInfo = `เพิ่ม ${o.items?.length || 0} รายการแล้ว · ตอนนี้มี ${base.items.length} รายการในมื้อนี้`;
+    base.reanalyze = null; RV = base; ADD.sh.setTitle(RV.gid ? 'แก้ไขรายการ' : 'มื้อนี้'); renderReview();
+    ADD.sh.body.parentElement.scrollTo?.({ top: 0 });
+    return;
+  }
   RV = Object.assign({ meal: 'l', assumptions: [], tip: '', date: viewDate }, o);
   if (!ADD?.sh || !$('#sBody')) ADD = { sh: sheet('ตรวจสอบก่อนบันทึก', '') }; else ADD.sh.setTitle(RV.gid ? 'แก้ไขรายการ' : 'ตรวจสอบก่อนบันทึก');
   renderReview();
@@ -883,7 +899,7 @@ function renderReview() {
         ${it.src === 'db' && it.g0 ? `<span class="mute sm" style="margin-left:auto">${fmt(it.g / it.g0, 2)} ส่วน</span>` : ''}</div>
       <div class="pm"><span class="p">P ${fmt(n.p, 1)}</span><span class="c">C ${fmt(n.c, 1)}</span><span class="f">F ${fmt(n.f, 1)}</span>${it.conf != null ? `<span><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${confColor(it.conf)}"></i> ${Math.round(it.conf * 100)}%</span>` : ''}</div>
       ${it.basis ? `<div class="basis">${esc(it.basis)}</div>` : ''}</div>`; }).join('') || '<p class="mute">ไม่มีรายการ</p>'}</section>
-  <button class="btn line full" id="rvAdd" style="margin-top:10px">${icon('plus')} เพิ่มรายการในมื้อนี้</button>
+  <div class="add-more"><div class="eyebrow">เพิ่มอาหารอื่นในมื้อเดียวกัน</div><div class="add-more-row">${MODES.map(([v, ic, l]) => `<button data-more="${v}">${icon(ic)}<span>${l}</span></button>`).join('')}</div></div>
   ${RV.assumptions?.length || RV.tip ? `<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">AI คิดจากอะไร</summary><ul class="sm" style="padding-left:18px">${RV.assumptions.map(a => `<li>${esc(a)}</li>`).join('')}</ul>${RV.tip ? `<p class="sm" style="margin:6px 0 0">💡 ${esc(RV.tip)}</p>` : ''}</details>` : ''}
   <section class="card comment-card" style="margin-top:12px"><label class="f" for="rvNote">💬 คอมเมนต์ / สิ่งที่ไม่ตรง</label>
     <textarea id="rvNote" maxlength="300" placeholder="เช่น ข้าวแค่ครึ่งจาน, ไม่กินหนัง, ชาเย็นหวานน้อย, จริงๆ เป็นข้าวผัดปู">${esc(RV.note || '')}</textarea>
@@ -893,14 +909,14 @@ function renderReview() {
   <div class="sticky-save"><button class="btn shine full" id="rvSave" ${RV.items.length ? '' : 'disabled'}>${icon('check')} ${RV.gid ? 'บันทึกการแก้ไข' : 'บันทึก'} · ${fmt(t.kcal)} kcal</button>
     ${RV.gid ? `<button class="btn ghost full" id="rvDel" style="color:var(--warn);margin-top:6px">${icon('trash')} ลบมื้อนี้</button>` : ''}</div>`;
   const upd = () => renderReview();
-  $('#rvT').oninput = e => RV.title = e.target.value;
+  $('#rvT').oninput = e => { RV.title = e.target.value; RV.titleEdited = true; };
   $$('[data-nm]', b).forEach(x => x.oninput = () => RV.items[+x.dataset.nm].name = x.value);
   $$('[data-g]', b).forEach(x => x.onchange = () => { const v = parseFloat(x.value); if (v > 0) { RV.items[+x.dataset.g].g = clamp(v, 1, 5000); upd(); } });
   $$('[data-st]', b).forEach(x => x.onclick = () => { const it = RV.items[+x.dataset.st], step = it.g >= 200 ? 25 : it.g >= 50 ? 10 : 5; it.g = clamp(Math.round((it.g + step * +x.dataset.d) / step) * step, step, 5000); upd(); });
   $$('[data-rm]', b).forEach(x => x.onclick = () => { RV.items.splice(+x.dataset.rm, 1); upd(); });
   $$('[data-por]', b).forEach(x => x.onclick = () => { const k = +x.dataset.por; RV.items.forEach(it => it.g = Math.max(1, Math.round((RV.full?.[RV.items.indexOf(it)] ?? it.g0) * k))); upd(); });
   $$('[data-meal]', b).forEach(x => x.onclick = () => { RV.meal = x.dataset.meal; $$('[data-meal]', b).forEach(y => y.setAttribute('aria-pressed', y === x)); });
-  $('#rvAdd').onclick = () => pickExtra();
+  $$('[data-more]', b).forEach(x => x.onclick = () => addMore(x.dataset.more));
   $('#rvNote').oninput = e => RV.note = e.target.value;
   $('#rvFresh')?.addEventListener('click', () => { const f = RV.reanalyze; RV = null; ADD.mode = 'photo'; renderAdd(); f(); });
   $('#rvRe')?.addEventListener('click', async () => {
@@ -919,6 +935,11 @@ function renderReview() {
   });
   $('#rvSave').onclick = saveReview;
   $('#rvDel')?.addEventListener('click', () => { if ($('#rvDel').dataset.sure) { deleteGroup(RV.date, RV.gid); ADD.sh.close(); rerender(); toast('ลบแล้ว'); } else { $('#rvDel').dataset.sure = 1; $('#rvDel').textContent = 'แตะอีกครั้งเพื่อยืนยันการลบ'; } });
+}
+function addMore(mode) {
+  const nm = $('#rvNote'); if (nm) RV.note = nm.value;
+  ADD.appendTo = RV; ADD.mode = mode; ADD.meal = RV.meal; ADD.cat ||= 'ทั้งหมด'; ADD.q ||= '';
+  ADD.sh.setTitle('เพิ่มเข้ามื้อนี้'); renderAdd(); ADD.sh.body.parentElement.scrollTo?.({ top: 0 });
 }
 function pickExtra() {
   const b = ADD.sh.body; let q = '';
@@ -943,6 +964,7 @@ async function saveReview() {
       kcal: Math.round(n.kcal), p: r1(n.p), c: r1(n.c), f: r1(n.f), fib: r1(n.fib), sug: r1(n.sug), na: Math.round(n.na), src: it.src || RV.src, conf: it.conf, basis: it.basis, note: (RV.note || '').trim(), photo: !!RV.photo || !!old[0]?.photo });
   });
   if (RV.photo && (!RV.gid || RV.photoShared)) { await IDB.put(gid, RV.photo); thumbCache[gid] = RV.photo; }
+  (RV.extraPhotos || []).forEach((ph, i) => IDB.put(`${gid}:x${i}`, ph));
   if (RV.big && !RV.gid) await IDB.put(gid + ':big', toSmaller(RV.big));
   if (RV.hash && !RV.gid) S.imgMem = [{ h: RV.hash, gid, d }, ...(S.imgMem || []).filter(m => m.gid !== gid)].slice(0, 300);
   save(); ADD.sh.close(); RV = null;

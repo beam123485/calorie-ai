@@ -348,3 +348,11 @@ input[type=range]{flex:1;min-height:0;padding:0;border:0;accent-color:var(--bran
 .codebox.big{font-size:22px;padding:18px 10px}
 .code-in{font-family:ui-monospace,Menlo,monospace;font-size:20px;text-align:center;letter-spacing:.08em;text-transform:uppercase}
 .warn-t{color:var(--warn)}
+
+/* ===== หลายอย่างในมื้อเดียว ===== */
+.add-more{margin-top:12px;border:1px dashed color-mix(in oklab,var(--brand) 40%,var(--line));border-radius:16px;padding:12px;background:var(--brand-soft)}
+.add-more-row{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:8px}
+.add-more-row button{display:grid;justify-items:center;gap:3px;padding:9px 2px;border-radius:12px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-size:12px;font-weight:500;color:var(--ink)}
+.add-more-row button svg{color:var(--brand)}
+.append-bar{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:10px 12px;margin-bottom:12px;border-radius:14px;border:1px solid color-mix(in oklab,var(--brand) 35%,var(--line));background:var(--brand-soft);color:var(--ink);cursor:pointer}
+.append-bar span{display:grid}.append-bar small{color:var(--mute);font-size:12.5px}
