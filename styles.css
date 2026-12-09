@@ -342,3 +342,9 @@ img{-webkit-user-drag:none}
 .crop-mask::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid rgb(255 255 255/.85)}
 input[type=range]{flex:1;min-height:0;padding:0;border:0;accent-color:var(--brand);background:none;box-shadow:none}
 .water-num{color:var(--ink);text-shadow:0 0 12px var(--bg),0 0 4px var(--bg)}
+
+/* ===== บัญชี & ซิงค์ ===== */
+.codebox{font-family:ui-monospace,Menlo,monospace;font-size:19px;font-weight:700;letter-spacing:.06em;text-align:center;padding:12px;margin:12px 0 10px;border:1px dashed color-mix(in oklab,var(--brand) 45%,var(--line));border-radius:12px;background:var(--brand-soft);-webkit-user-select:all;user-select:all}
+.codebox.big{font-size:22px;padding:18px 10px}
+.code-in{font-family:ui-monospace,Menlo,monospace;font-size:20px;text-align:center;letter-spacing:.08em;text-transform:uppercase}
+.warn-t{color:var(--warn)}

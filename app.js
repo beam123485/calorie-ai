@@ -43,7 +43,8 @@ try {
     S.migrated = true;
   }
 } catch {}
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('พื้นที่เก็บข้อมูลเต็ม ลองสำรองแล้วลบข้อมูลเก่า'); } }
+let SYNC_QUIET = false;
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('พื้นที่เก็บข้อมูลเต็ม ลองสำรองแล้วลบข้อมูลเก่า'); } if (!SYNC_QUIET && typeof scheduleSync === 'function') scheduleSync(); }
 const workerUrl = () => (S.settings.workerUrl || window.IMYANG_CONFIG?.WORKER_URL || '').replace(/\/+$/, '');
 
 // รูปอาหารเก็บใน IndexedDB (ใหญ่เกิน localStorage)
@@ -357,7 +358,8 @@ function renderOnboarding(edit = false) {
     <h1>ถ่ายรูปจาน<br><span class="grad">รู้แคลทันที</span></h1>
     <p class="mute" style="font-size:17px;margin:12px auto 0;max-width:340px">นับแคลอรี่ โปรตีน คาร์บ ไขมัน จากรูปอาหารไทยและสากล ด้วย Gemini AI</p>
     <div class="av-wrap" style="width:96px;margin:28px auto 0">${d.avatar ? `<span class="avatar lg" style="background-image:url('${d.avatar}')"></span>` : `<span class="avatar lg">${icon('user')}</span>`}<label aria-label="เลือกรูปโปรไฟล์">${icon('camera')}<input type="file" accept="image/*" hidden id="ob-av"></label></div>
-    <label class="f" style="margin-top:18px;text-align:left">ชื่อที่ให้แอปเรียก<input id="ob-name" value="${esc(d.name)}" placeholder="ชื่อเล่น" maxlength="20"></label></div>`;
+    <label class="f" style="margin-top:18px;text-align:left">ชื่อที่ให้แอปเรียก<input id="ob-name" value="${esc(d.name)}" placeholder="ชื่อเล่น" maxlength="20"></label>
+    ${syncURL() && !OB.edit ? `<button class="btn ghost" id="ob-join" style="margin-top:10px;color:var(--brand)">มีบัญชีอยู่แล้ว? ใส่โค้ดจากเครื่องอื่น</button>` : ''}</div>`;
   if (st === 'body1') body = `<h1>เกี่ยวกับคุณ</h1><p class="mute">ใช้คำนวณพลังงานที่ร่างกายใช้ต่อวัน (BMR)</p>
     <div class="pick" style="margin-top:18px">${[['m', 'ชาย'], ['f', 'หญิง']].map(([v, l]) => `<button type="button" data-k="sex" data-v="${v}" aria-pressed="${d.sex === v}">${l}</button>`).join('')}</div>
     <label class="f" style="margin-top:20px;text-align:center">อายุ<div class="big-in"><input id="ob-age" type="number" inputmode="numeric" min="13" max="100" value="${d.age}"><span>ปี</span></div></label>`;
@@ -406,6 +408,7 @@ function renderOnboarding(edit = false) {
   const num = (id, k) => { const el = $(id); if (el) el.addEventListener('input', () => { d[k] = parseFloat(el.value) || 0; const b = $('#ob-next'); if (b) b.disabled = !1; }); };
   num('#ob-age', 'age'); num('#ob-h', 'height'); num('#ob-w', 'weight'); num('#ob-t', 'target');
   $('#ob-name')?.addEventListener('input', e => d.name = e.target.value.trim());
+  $('#ob-join')?.addEventListener('click', () => joinSheet(true));
   $('#ob-av')?.addEventListener('change', async e => { const a = await pickAvatar(e.target.files[0]); if (a) { d.avatar = a; renderOnboarding(); } });
   $('#ob-key')?.addEventListener('input', e => { d.apiKey = e.target.value.trim(); $('#ob-next').textContent = d.apiKey ? 'ถัดไป' : 'ข้ามไปก่อน'; });
   $('#ob-test')?.addEventListener('click', () => testKeyUI(d.apiKey, $('#ob-kr')));
@@ -1088,6 +1091,7 @@ function renderProfile() {
     <div class="stats3"><div><div class="num" data-tick="${streak()}" data-key="pst">${streak()}</div><div class="mute xs">วันติดต่อกัน</div></div><div><div class="num" data-tick="${days}" data-key="pdays">${days}</div><div class="mute xs">วันที่บันทึก</div></div><div><div class="num">${cw - sw0 > 0 ? '+' : ''}${fmt(cw - sw0, 1)}</div><div class="mute xs">กก. ตั้งแต่เริ่ม</div></div></div>
   </section>
 
+  ${syncCardHTML()}
   <section class="card" style="margin-top:14px"><div class="row sp"><h3 style="font-size:16px">แผนต่อวัน</h3><span class="mute sm">${{ lose: 'ลดน้ำหนัก', maintain: 'รักษาน้ำหนัก', gain: 'เพิ่มน้ำหนัก' }[P.goal]}${P.goal !== 'maintain' ? ' → ' + P.target + ' กก.' : ''}</span></div>
     <div class="plan" style="margin-top:12px"><div><div class="eyebrow">แคลอรี่</div><div class="num" style="color:var(--brand)">${fmt(pl.kcal)}</div></div><div><div class="eyebrow">ร่างกายใช้ (TDEE)</div><div class="num">${fmt(pl.tdee)}</div></div>
     <div><div class="eyebrow" style="color:var(--pro)">โปรตีน</div><div class="num">${pl.p} ก.</div></div><div><div class="eyebrow" style="color:var(--carb)">คาร์บ</div><div class="num">${pl.c} ก.</div></div><div><div class="eyebrow" style="color:var(--fat)">ไขมัน</div><div class="num">${pl.f} ก.</div></div><div><div class="eyebrow">น้ำ</div><div class="num">${fmt(pl.water / 1000, 1)} ล.</div></div></div>
@@ -1126,11 +1130,12 @@ function renderProfile() {
   $('#pEdit').onclick = () => { OB = null; renderOnboarding(true); OB.step = 1; renderOnboarding(true); };
   $('#pCustom').onclick = openCustom; $('#pAI').onclick = openAISettings;
   $('#pShare').onclick = openShare;
+  bindSyncCard();
   $('#pWpos').onclick = () => { delete S.settings.waterPos; save(); renderWaterFab(); toast('ย้ายปุ่มน้ำกลับมุมซ้ายล่างแล้ว'); };
   $('#pEx').onchange = e => { S.settings.exerciseBack = e.target.checked; save(); };
   $('#pExport').onclick = exportJSON; $('#pCsv').onclick = exportCSV;
   $('#pImport').onchange = e => importJSON(e.target.files[0]);
-  $('#pWipe').onclick = e => { const b = e.currentTarget; if (b.dataset.sure) { try { localStorage.removeItem(KEY); indexedDB.deleteDatabase('imyang'); } catch {} location.hash = ''; location.reload(); } else { b.dataset.sure = 1; b.querySelector('span').textContent = 'แตะอีกครั้งเพื่อยืนยัน (ลบถาวร กู้คืนไม่ได้)'; } };
+  $('#pWipe').onclick = e => { const b = e.currentTarget; if (b.dataset.sure) { try { localStorage.removeItem(KEY); localStorage.removeItem(SK); indexedDB.deleteDatabase('imyang'); } catch {} location.hash = ''; location.reload(); } else { b.dataset.sure = 1; b.querySelector('span').textContent = 'แตะอีกครั้งเพื่อยืนยัน (ลบถาวร กู้คืนไม่ได้)'; } };
 }
 function openShare() {
   const url = location.href.split('#')[0];
@@ -1206,6 +1211,157 @@ async function importJSON(file) {
   } catch { toast('ไฟล์นี้ไม่ใช่ไฟล์สำรองของอิ่มยัง?'); }
 }
 
+// ================= บัญชี & ซิงค์ด้วยโค้ด =================
+// ข้อมูลเก็บบน Cloudflare D1 ผ่าน Worker · รวมข้อมูลแบบ 3 ทาง (ของเครื่องนี้ / บนเซิร์ฟเวอร์ / ครั้งล่าสุดที่ซิงค์) ไม่ทับกัน
+const SK = 'imyang.sync';
+let SY = (() => { try { return JSON.parse(localStorage.getItem(SK)) || {}; } catch { return {}; } })();
+const saveSY = () => { try { localStorage.setItem(SK, JSON.stringify(SY)); } catch {} };
+const syncURL = () => (window.IMYANG_CONFIG?.WORKER_URL || S.settings.workerUrl || '').replace(/\/+$/, '');
+const SYNC_SETTINGS = ['mode', 'accent', 'exerciseBack', 'model'];
+const eqJ = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+function toMaps(st) {
+  const by = (obj, f) => { const o = {}; for (const [d, xs] of Object.entries(obj || {})) for (const x of xs || []) o[d + '|' + x.id] = f ? f(x) : x; return o; };
+  const m = { log: by(st.log), wlog: by(st.wlog), ex: by(st.ex), weights: {}, favs: {}, mine: {}, imgMem: {}, learn: { ...(st.learn || {}) },
+    profile: st.profile || null, override: st.override || null, settings: Object.fromEntries(SYNC_SETTINGS.map(k => [k, st.settings?.[k]])) };
+  for (const w of st.weights || []) m.weights[w.d] = w;
+  for (const f of st.favs || []) m.favs[f.name] = f;
+  for (const f of st.mine || []) m.mine[f.id || f.name] = f;
+  for (const x of st.imgMem || []) m.imgMem[x.gid] = x;
+  return m;
+}
+function fromMaps(m, local) {
+  const un = mm => { const o = {}; for (const [k, x] of Object.entries(mm || {})) { const d = k.split('|')[0]; (o[d] ||= []).push(x); } for (const d in o) o[d].sort((a, b) => (a.t || 0) - (b.t || 0)); return o; };
+  const st = { ...local, log: un(m.log), wlog: un(m.wlog), ex: un(m.ex), weights: Object.values(m.weights || {}).sort((a, b) => a.d < b.d ? -1 : 1),
+    favs: Object.values(m.favs || {}), mine: Object.values(m.mine || {}), imgMem: Object.values(m.imgMem || {}).slice(0, 300), learn: m.learn || {},
+    profile: m.profile || local.profile, override: m.override ?? null, settings: { ...local.settings, ...Object.fromEntries(Object.entries(m.settings || {}).filter(([, v]) => v !== undefined)) } };
+  st.water = {}; for (const [d, xs] of Object.entries(st.wlog)) st.water[d] = xs.reduce((a, x) => a + x.ml, 0);
+  return st;
+}
+function mergeMap(l = {}, r = {}, b = {}) {
+  const out = {};
+  for (const k of new Set([...Object.keys(l), ...Object.keys(r), ...Object.keys(b)])) {
+    const lv = l[k], rv = r[k], bv = b[k];
+    const v = bv === undefined ? (lv !== undefined ? lv : rv) : (!eqJ(lv, bv) ? lv : rv);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+function merge3(L, R, B = {}) {
+  const M = {};
+  for (const k of ['log', 'wlog', 'ex', 'weights', 'favs', 'mine', 'imgMem', 'learn', 'settings']) M[k] = mergeMap(L[k], R[k], B[k]);
+  for (const k of ['profile', 'override']) M[k] = B[k] === undefined ? (L[k] ?? R[k] ?? null) : (!eqJ(L[k], B[k]) ? L[k] : R[k]);
+  return M;
+}
+let syncTimer = 0, syncBusy = false, syncAgain = false;
+function scheduleSync(ms = 2500) { if (!SY.code) return; clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, ms); }
+async function api(method, path, body) {
+  const r = await fetch(syncURL() + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({})); return { status: r.status, ...j };
+}
+async function syncNow() {
+  if (!SY.code || !syncURL() || !navigator.onLine) return;
+  if (syncBusy) { syncAgain = true; return; }
+  syncBusy = true; SY.state = 'syncing'; paintSync();
+  try {
+    let remote = await api('GET', '/sync/' + SY.code);
+    if (remote.status === 404) { SY.state = 'gone'; return; }
+    if (!remote.ok) throw new Error(remote.error || 'net');
+    for (let tries = 0; tries < 4; tries++) {
+      const L = toMaps(S), R = remote.data && Object.keys(remote.data).length ? remote.data : null;
+      const M = R ? merge3(L, R, SY.base || {}) : L;
+      if (!eqJ(M, L)) { SYNC_QUIET = true; S = fromMaps(M, S); save(); SYNC_QUIET = false; if (!$('#sbg') && !$('#waterPop') && S.profile) rerender(); else SY.pendingPaint = true; applyTheme(); }
+      if (eqJ(M, R)) { SY.base = M; SY.rev = remote.rev; break; }
+      const put = await api('PUT', '/sync/' + SY.code, { base: remote.rev, data: M });
+      if (put.ok) { SY.base = M; SY.rev = put.rev; break; }
+      if (put.status === 409) { remote = { ok: true, rev: put.rev, data: put.data }; continue; }
+      throw new Error(put.error || 'net');
+    }
+    SY.last = Date.now(); SY.state = 'ok'; saveSY();
+    syncPhotos();
+  } catch { SY.state = 'error'; }
+  finally { syncBusy = false; saveSY(); paintSync(); if (syncAgain) { syncAgain = false; scheduleSync(800); } }
+}
+async function syncPhotos() {
+  try {
+    const done = new Set(SY.ph || []), list = await api('GET', '/sync/' + SY.code + '/photo'); if (!list.ok) return;
+    const remote = new Set(list.gids), want = new Set();
+    for (const es of Object.values(S.log)) for (const e of es) if (e.photo) want.add(e.gid);
+    let up = 0, down = 0;
+    for (const gid of want) {
+      if (!remote.has(gid) && !done.has(gid) && up < 8) { const img = await IDB.get(gid); if (img) { const r = await api('PUT', `/sync/${SY.code}/photo/${gid}`, { img }); if (r.ok) { done.add(gid); up++; } } }
+      else if (remote.has(gid) && down < 12 && !(await IDB.get(gid))) { const r = await api('GET', `/sync/${SY.code}/photo/${gid}`); if (r.ok) { await IDB.put(gid, r.img); thumbCache[gid] = r.img; done.add(gid); down++; } }
+      else if (remote.has(gid)) done.add(gid);
+    }
+    SY.ph = [...done]; saveSY(); if (down && !$('#sbg')) fillThumbs($('#view'));
+  } catch {}
+}
+function paintSync() {
+  const el = $('#syncStat'); if (!el) return;
+  const ago = SY.last ? Math.round((Date.now() - SY.last) / 1000) : null;
+  el.textContent = SY.state === 'syncing' ? 'กำลังซิงค์…' : SY.state === 'error' ? 'ซิงค์ไม่สำเร็จ จะลองใหม่อัตโนมัติ' : SY.state === 'gone' ? 'ไม่พบบัญชีนี้บนเซิร์ฟเวอร์' : ago == null ? '' : `ซิงค์แล้ว · ${ago < 60 ? ago + ' วินาที' : Math.round(ago / 60) + ' นาที'}ที่แล้ว`;
+  el.className = 'xs ' + (SY.state === 'error' || SY.state === 'gone' ? 'warn-t' : 'mute');
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { syncNow(); if (SY.pendingPaint && !$('#sbg')) { SY.pendingPaint = false; rerender(); } } });
+addEventListener('online', () => syncNow());
+setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, 30000);
+setInterval(paintSync, 10000);
+const fmtCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16).replace(/(.{4})(?=.)/g, '$1-');
+function syncCardHTML() {
+  if (!syncURL()) return '';
+  if (!SY.code) return `<section class="card" style="margin-top:10px"><h3 style="font-size:16px">${icon('share')} บัญชี & ซิงค์หลายเครื่อง</h3>
+    <p class="sm mute" style="margin:6px 0 12px">รับโค้ดบัญชีไว้ใส่ในเครื่องอื่น ข้อมูลทุกอย่างจะซิงค์กันอัตโนมัติ ไม่ต้องใช้อีเมลหรือรหัสผ่าน</p>
+    <div class="row" style="gap:8px"><button class="btn shine" id="syNew" style="flex:1">สร้างบัญชี</button><button class="btn line" id="syJoin" style="flex:1">ใส่โค้ด</button></div></section>`;
+  const c = fmtCode(SY.code), masked = c.slice(0, 4) + '-••••-••••-' + c.slice(-4);
+  return `<section class="card" style="margin-top:10px"><div class="row sp"><h3 style="font-size:16px">${icon('share')} บัญชีของฉัน</h3><span class="pill" style="color:var(--ok)">ซิงค์อัตโนมัติ</span></div>
+    <div class="codebox" id="syCode" data-full="${esc(c)}" data-mask="${esc(masked)}">${esc(masked)}</div>
+    <div class="row" style="gap:8px"><button class="btn line" id="syShow" style="flex:1">แสดง</button><button class="btn line" id="syCopy" style="flex:1">คัดลอก</button><button class="btn line" id="syNow" aria-label="ซิงค์ตอนนี้">↻</button></div>
+    <div id="syncStat" class="xs mute" style="margin-top:8px"></div>
+    <p class="xs mute" style="margin:6px 0 0">นำโค้ดนี้ไปใส่ที่ โปรไฟล์ → ใส่โค้ด ในอีกเครื่อง · เก็บเป็นความลับ ใครมีโค้ดจะเห็นข้อมูลของคุณ</p>
+    <button class="btn ghost full" id="syOut" style="margin-top:6px;color:var(--mute)">ออกจากบัญชีบนเครื่องนี้</button></section>`;
+}
+function bindSyncCard() {
+  $('#syNew')?.addEventListener('click', async e => {
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'กำลังสร้าง…';
+    try {
+      const r = await api('POST', '/sync/new'); if (!r.ok) throw 0;
+      SY = { code: r.code.replace(/-/g, ''), rev: 0, base: null, ph: [] }; saveSY(); await syncNow(); rerender();
+      showCode(r.code);
+    } catch { b.disabled = false; b.textContent = 'สร้างบัญชี'; toast('สร้างบัญชีไม่สำเร็จ (เซิร์ฟเวอร์อาจยังไม่ได้เปิดระบบซิงค์)'); }
+  });
+  $('#syJoin')?.addEventListener('click', () => joinSheet());
+  $('#syShow')?.addEventListener('click', e => { const el = $('#syCode'), on = el.textContent.includes('•'); el.textContent = on ? el.dataset.full : el.dataset.mask; e.currentTarget.textContent = on ? 'ซ่อน' : 'แสดง'; });
+  $('#syCopy')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(fmtCode(SY.code)); toast('คัดลอกโค้ดแล้ว'); } catch { $('#syCode').textContent = fmtCode(SY.code); toast('กดค้างที่โค้ดเพื่อคัดลอก'); } });
+  $('#syNow')?.addEventListener('click', () => syncNow());
+  $('#syOut')?.addEventListener('click', e => { const b = e.currentTarget; if (b.dataset.sure) { SY = {}; saveSY(); rerender(); toast('ออกจากบัญชีแล้ว ข้อมูลยังอยู่ในเครื่องนี้'); } else { b.dataset.sure = 1; b.textContent = 'แตะอีกครั้งเพื่อยืนยัน (ข้อมูลในเครื่องยังอยู่)'; } });
+  paintSync();
+}
+function showCode(code) {
+  sheet('โค้ดบัญชีของคุณ', `<p class="sm">จดหรือคัดลอกโค้ดนี้เก็บไว้ ใช้ใส่ในมือถือ/คอมเครื่องอื่นเพื่อใช้ข้อมูลชุดเดียวกัน</p>
+    <div class="codebox big">${esc(fmtCode(code))}</div><button class="btn pri full" id="scCopy">คัดลอกโค้ด</button>
+    <p class="xs mute" style="margin-top:10px">ถ้าลืมโค้ดและล้างข้อมูลเครื่องทั้งหมด จะกู้คืนไม่ได้ · ดูโค้ดอีกครั้งได้ที่หน้าโปรไฟล์</p>`);
+  $('#scCopy').onclick = async () => { try { await navigator.clipboard.writeText(fmtCode(code)); toast('คัดลอกแล้ว'); } catch { toast('กดค้างที่โค้ดเพื่อคัดลอก'); } };
+}
+function joinSheet(fromOnboarding) {
+  const sh = sheet('ใส่โค้ดบัญชี', `<p class="sm" style="margin-top:0">ใส่โค้ด 16 ตัวจากเครื่องที่ใช้อยู่ (โปรไฟล์ → บัญชีของฉัน → แสดง)</p>
+    <input id="jcIn" class="code-in" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" maxlength="19">
+    ${S.profile ? '<p class="xs mute">ข้อมูลที่มีอยู่ในเครื่องนี้จะถูกรวมเข้ากับบัญชี ไม่หายไปไหน</p>' : ''}
+    <button class="btn shine full" id="jcGo" style="margin-top:8px">เชื่อมบัญชี</button><div id="jcR" style="margin-top:10px"></div>`);
+  const inp = $('#jcIn'); inp.focus();
+  inp.oninput = () => { const p = inp.selectionStart, v = fmtCode(inp.value); inp.value = v; };
+  $('#jcGo').onclick = async () => {
+    const c = inp.value.replace(/-/g, ''); if (c.length !== 16) { $('#jcR').innerHTML = '<div class="note">โค้ดต้องมี 16 ตัว</div>'; return; }
+    $('#jcGo').disabled = true; $('#jcR').innerHTML = '<div class="skel"></div>';
+    try {
+      const r = await api('GET', '/sync/' + c);
+      if (r.status === 404 || r.status === 400) { $('#jcR').innerHTML = '<div class="note">ไม่พบโค้ดนี้ ตรวจตัวอักษรอีกครั้ง</div>'; $('#jcGo').disabled = false; return; }
+      if (!r.ok) throw 0;
+      if (!S.profile && !r.data?.profile) { $('#jcR').innerHTML = '<div class="note">บัญชีนี้ยังไม่มีข้อมูล ตั้งค่าโปรไฟล์ในเครื่องแรกก่อน</div>'; $('#jcGo').disabled = false; return; }
+      SY = { code: c, rev: r.rev, base: null, ph: [] }; saveSY();
+      await syncNow(); sh.close(); OB = null; location.hash = '#home'; route(); toast('เชื่อมบัญชีแล้ว ข้อมูลซิงค์เรียบร้อย');
+    } catch { $('#jcR').innerHTML = '<div class="note">เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่</div>'; $('#jcGo').disabled = false; }
+  };
+}
+
 // ================= ล็อกการซูม (มือถือ) =================
 ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
 document.addEventListener('touchmove', e => { if (e.touches.length > 1 && !e.target.closest('.crop-stage')) e.preventDefault(); }, { passive: false });
@@ -1213,6 +1369,7 @@ document.addEventListener('touchmove', e => { if (e.touches.length > 1 && !e.tar
 // ================= start =================
 applyTheme();
 route();
+setTimeout(syncNow, 600);
 // ข้ามวันขณะเปิดแอปค้างไว้
 let lastDay = TODAY();
 setInterval(() => { if (TODAY() !== lastDay) { if (viewDate === lastDay) viewDate = TODAY(); lastDay = TODAY(); if (!$('#sbg')) rerender(); } }, 60000);
