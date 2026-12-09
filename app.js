@@ -264,6 +264,63 @@ function applyLearning(items) {
   }
   return used;
 }
+// ================= ความจำของแอป (เรียนรู้ในตัวเอง) =================
+// 1) ลายนิ้วมือรูป (dHash 64 บิต): รูปเดิม/คล้ายมาก → ใช้ผลที่คุณยืนยันไว้ ตัวเลขจึงเท่าเดิมทุกครั้ง
+function imgHash(src) {
+  const c = document.createElement('canvas'); c.width = 9; c.height = 8;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(src, 0, 0, 9, 8);
+  const d = x.getImageData(0, 0, 9, 8).data, g = i => d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114;
+  let bits = '';
+  for (let y = 0; y < 8; y++) for (let k = 0; k < 8; k++) bits += g(y * 9 + k) > g(y * 9 + k + 1) ? '1' : '0';
+  return BigInt('0b' + bits).toString(16).padStart(16, '0');
+}
+const hamming = (a, b) => { let v = BigInt('0x' + a) ^ BigInt('0x' + b), n = 0; while (v) { n += Number(v & 1n); v >>= 1n; } return n; };
+function findSameImage(h) {
+  let best = null;
+  for (const m of S.imgMem || []) {
+    const dist = hamming(h, m.h); if (dist > 5) continue;
+    const es = (S.log[m.d] || []).filter(e => e.gid === m.gid);
+    if (es.length && (!best || dist < best.dist)) best = { ...m, dist, es };
+  }
+  if (best) return best;
+  const c = (S.aiCache || []).find(x => x.k === 'img:' + h || (x.k.startsWith('img:') && hamming(h, x.k.slice(4)) <= 3));
+  return c ? { cached: c.j } : null;
+}
+function rememberAI(key, j) { S.aiCache = [{ k: key, j, t: Date.now() }, ...(S.aiCache || []).filter(x => x.k !== key)].slice(0, 40); }
+// 2) ความจำเมนู: เมนูชื่อคล้ายกันที่คุณเคยบันทึก → ใช้ความหนาแน่นพลังงาน (kcal/กรัม) ที่ยืนยันแล้วมาถ่วงค่าใหม่
+const normName = n => String(n || '').toLowerCase().replace(/[\s()\-–,.+]/g, '').replace(/คลีน|clean|แบบ|และ|กับ|ราด/g, '');
+function nameSim(a, b) {
+  a = normName(a); b = normName(b); if (!a || !b) return 0; if (a === b) return 1;
+  const bi = t => { const s2 = new Set(); for (let i = 0; i < t.length - 1; i++) s2.add(t.slice(i, i + 2)); return s2; };
+  const A = bi(a), B = bi(b); let inter = 0; for (const x of A) if (B.has(x)) inter++;
+  return inter / (A.size + B.size - inter || 1);
+}
+function dishMemory(name) {
+  const hits = []; const cut = addDays(TODAY(), -120);
+  for (const [d, es] of Object.entries(S.log)) { if (d < cut) continue;
+    for (const e of es) if (e.grams > 0 && e.kcal > 0 && e.src !== 'v1' && nameSim(name, e.name) >= 0.72) hits.push(e); }
+  if (!hits.length) return null;
+  const sum = k => hits.reduce((a, e) => a + (e[k] || 0) / e.grams, 0) / hits.length;
+  return { n: hits.length, grams: hits.reduce((a, e) => a + e.grams, 0) / hits.length, dens: { kcal: sum('kcal'), p: sum('p'), c: sum('c'), f: sum('f'), fib: sum('fib'), sug: sum('sug'), na: sum('na') } };
+}
+function applyDishMemory(items) {
+  let used = 0;
+  for (const it of items) {
+    if (it.src !== 'ai') continue;
+    const m = dishMemory(it.name); if (!m) continue;
+    const w = Math.min(0.8, m.n / (m.n + 1));                      // ยิ่งเคยบันทึกบ่อย ยิ่งเชื่อความจำมากขึ้น
+    const g0 = it.g0, gNew = Math.round(g0 * (1 - w * 0.5) + m.grams * w * 0.5); // กรัม: เชื่อรูปใหม่ครึ่งหนึ่ง
+    const base = {};
+    for (const k of NUTS) { const aiD = (it.base[k] || 0) / g0; base[k] = (aiD * (1 - w) + m.dens[k] * w) * gNew; }
+    it.base = base; it.g0 = gNew; if (!it.learnedFrom) it.g = gNew; used++;
+    it.basis = `🧠 ถ่วงกับที่คุณเคยบันทึก ${m.n} ครั้ง` + (it.basis ? ' · ' + it.basis : '');
+  }
+  return used;
+}
+function smartItems(j) {
+  const items = itemsFromAI(j), a = applyDishMemory(items), b = applyLearning(items);
+  return { items, info: a || b ? `🧠 แอปปรับ ${Math.max(a, b)} รายการให้ตรงกับที่คุณเคยบันทึก` : '' };
+}
 function itemsFromAI(j) {
   return j.items.map(x => ({
     name: x.name_th, sub: x.name_en, g0: x.grams || 100, g: x.grams || 100, src: 'ai', conf: x.confidence, basis: x.basis_th,
@@ -618,19 +675,28 @@ function addPhoto(el) {
   d.ondragover = e => { e.preventDefault(); d.classList.add('on'); }; d.ondragleave = () => d.classList.remove('on');
   d.ondrop = e => { e.preventDefault(); d.classList.remove('on'); go(e.dataTransfer.files[0]); };
 }
-async function runPhoto(file, hint) {
+async function runPhoto(file, hint, opts = {}) {
   const bmp = await loadBitmap(file);
   const big = toJpeg(bmp, 1024, 0.85), thumb = toJpeg(bmp, 240, 0.75);
-  const el = $('#addBody');
+  const el = $('#addBody'), h = imgHash(bmp);
+  const same = !opts.force && findSameImage(h);
+  if (same?.es) {   // เคยบันทึกรูปนี้แล้ว → ใช้ค่าที่ยืนยันแล้ว
+    const items = same.es.map(e => ({ name: e.name, sub: e.serving || '', g0: e.g0 || e.grams, g: e.grams, src: e.src, conf: e.conf ?? null, basis: e.basis || '', base: e.base || { kcal: e.kcal, p: e.p, c: e.c, f: e.f, fib: e.fib, sug: e.sug, na: e.na } }));
+    openReview({ title: same.es[0].gname || same.es[0].name, items, photo: thumb, big, hash: h, meal: ADD.meal, src: 'ai', note: same.es.find(e => e.note)?.note || '',
+      recalcInfo: `📸 รูปนี้เคยบันทึกแล้ว (${thDate(same.d)}) ใช้ค่าเดิมเพื่อให้ตัวเลขคงที่`, reanalyze: () => runPhoto(file, hint, { force: true }) });
+    return;
+  }
+  if (same?.cached) { const r = smartItems(same.cached); openReview({ title: same.cached.dish, items: r.items, photo: thumb, big, hash: h, meal: ADD.meal, assumptions: same.cached.assumptions, tip: same.cached.tip, src: 'ai', recalcInfo: '📸 รูปนี้เคยวิเคราะห์แล้ว ใช้ผลเดิม' + (r.info ? ' · ' + r.info : ''), reanalyze: () => runPhoto(file, hint, { force: true }) }); return; }
   const msgs = ['กำลังแยกอาหารในจาน…', 'กำลังกะปริมาณจากขนาดจาน…', 'กำลังคำนวณโปรตีน คาร์บ ไขมัน…', 'เกือบเสร็จแล้ว…'];
   el.innerHTML = `<div class="scan"><img src="${big}" alt="รูปอาหาร"><div class="msg" id="aiMsg">${msgs[0]}</div></div><div class="stack" style="margin-top:14px"><div class="skel" style="width:60%"></div><div class="skel"></div><div class="skel" style="width:80%"></div></div>`;
   let i = 0; const timer = setInterval(() => { const m = $('#aiMsg'); if (m) m.textContent = msgs[Math.min(++i, msgs.length - 1)]; }, 2200);
   try {
     const j = await analyze({ image: big.split(',')[1], hint });
     clearInterval(timer);
+    if (j.is_food) { rememberAI('img:' + h, j); save(); }
     if (!j.is_food) { el.innerHTML = `<div class="scan still"><img src="${big}" alt=""></div><div class="note" style="margin-top:12px">ไม่เห็นอาหารในรูปนี้ ลองถ่ายใหม่ให้เห็นจานชัดๆ หรือ <a href="#" id="toText">พิมพ์บอกแทน</a></div>`; $('#toText').onclick = e => { e.preventDefault(); ADD.mode = 'text'; renderAdd(); }; return; }
-    const items = itemsFromAI(j), used = applyLearning(items);
-    openReview({ title: j.dish, items, photo: thumb, big, meal: ADD.meal, assumptions: j.assumptions, tip: j.tip, src: 'ai', recalcInfo: used ? `🧠 ปรับปริมาณ ${used} รายการตามนิสัยการกินของคุณ` : '' });
+    const r = smartItems(j);
+    openReview({ title: j.dish, items: r.items, photo: thumb, big, hash: h, meal: ADD.meal, assumptions: j.assumptions, tip: j.tip, src: 'ai', recalcInfo: r.info });
   } catch (e) {
     clearInterval(timer);
     el.innerHTML = `<div class="scan still"><img src="${big}" alt=""></div><div class="note" style="margin-top:12px">${esc(aiErrorText(e))}</div><div class="row" style="margin-top:12px"><button class="btn pri" id="retry">ลองใหม่</button><button class="btn line" id="toSearch">ค้นหาเมนูเอง</button></div>`;
@@ -647,10 +713,13 @@ function addText(el, pre = '') {
     $('#tGo').disabled = true; $('#tGo').innerHTML = 'กำลังคำนวณ…';
     $('#tOut').innerHTML = '<div class="stack" style="margin-top:16px"><div class="skel" style="width:60%"></div><div class="skel"></div><div class="skel" style="width:75%"></div></div>';
     try {
-      const j = await analyze({ text });
+      const key = 'txt:' + text.toLowerCase().replace(/\s+/g, ' ').trim();
+      const hit = (S.aiCache || []).find(x => x.k === key);
+      const j = hit ? hit.j : await analyze({ text });
       if (!j.items.length) throw Object.assign(new Error('empty'), { code: 'empty' });
-      const items = itemsFromAI(j), used = applyLearning(items);
-      openReview({ title: j.dish, items, meal: ADD.meal, assumptions: j.assumptions, tip: j.tip, src: 'ai', text, recalcInfo: used ? `🧠 ปรับปริมาณ ${used} รายการตามนิสัยการกินของคุณ` : '' });
+      if (!hit) { rememberAI(key, j); save(); }
+      const r = smartItems(j);
+      openReview({ title: j.dish, items: r.items, meal: ADD.meal, assumptions: j.assumptions, tip: j.tip, src: 'ai', text, recalcInfo: [hit ? 'เคยถามข้อความนี้แล้ว ใช้ผลเดิม' : '', r.info].filter(Boolean).join(' · ') });
     } catch (e) {
       $('#tOut').innerHTML = `<div class="note" style="margin-top:12px">${esc(aiErrorText(e))}</div>`;
       $('#tGo').disabled = false; $('#tGo').innerHTML = `${icon('sparkle')} ลองอีกครั้ง`;
@@ -812,7 +881,7 @@ function renderReview() {
   <section class="card comment-card" style="margin-top:12px"><label class="f" for="rvNote">💬 คอมเมนต์ / สิ่งที่ไม่ตรง</label>
     <textarea id="rvNote" maxlength="300" placeholder="เช่น ข้าวแค่ครึ่งจาน, ไม่กินหนัง, ชาเย็นหวานน้อย, จริงๆ เป็นข้าวผัดปู">${esc(RV.note || '')}</textarea>
     <div class="row" style="margin-top:10px;gap:8px">${aiReady() ? `<button class="btn shine" id="rvRe" style="flex:1">${icon('sparkle')} ให้ AI คำนวณใหม่</button>` : `<span class="mute xs" style="flex:1">ใส่ AI ก่อนจึงจะคำนวณใหม่จากคอมเมนต์ได้ — คอมเมนต์ยังบันทึกไว้ได้</span>`}</div>
-    ${RV.recalcInfo ? `<div class="note ok" style="margin-top:10px">${esc(RV.recalcInfo)}</div>` : ''}</section>
+    ${RV.recalcInfo ? `<div class="note ok" style="margin-top:10px">${esc(RV.recalcInfo)}${RV.reanalyze ? ` <button class="btn line" id="rvFresh" style="min-height:34px;padding:4px 12px;margin-top:8px;font-size:13px">วิเคราะห์ใหม่ด้วย AI</button>` : ''}</div>` : ''}</section>
   <div style="margin-top:16px"><div class="mute sm" style="margin-bottom:6px">มื้อ · ${esc(thDate(RV.date))}</div><div class="seg">${MEAL_ORDER.map(m => `<button data-meal="${m}" aria-pressed="${RV.meal === m}">${MEALS[m].replace('มื้อ', '')}</button>`).join('')}</div></div>
   <div class="sticky-save"><button class="btn shine full" id="rvSave" ${RV.items.length ? '' : 'disabled'}>${icon('check')} ${RV.gid ? 'บันทึกการแก้ไข' : 'บันทึก'} · ${fmt(t.kcal)} kcal</button>
     ${RV.gid ? `<button class="btn ghost full" id="rvDel" style="color:var(--warn);margin-top:6px">${icon('trash')} ลบมื้อนี้</button>` : ''}</div>`;
@@ -826,6 +895,7 @@ function renderReview() {
   $$('[data-meal]', b).forEach(x => x.onclick = () => { RV.meal = x.dataset.meal; $$('[data-meal]', b).forEach(y => y.setAttribute('aria-pressed', y === x)); });
   $('#rvAdd').onclick = () => pickExtra();
   $('#rvNote').oninput = e => RV.note = e.target.value;
+  $('#rvFresh')?.addEventListener('click', () => { const f = RV.reanalyze; RV = null; ADD.mode = 'photo'; renderAdd(); f(); });
   $('#rvRe')?.addEventListener('click', async () => {
     const note = $('#rvNote').value.trim(); RV.note = note;
     if (!note) { $('#rvNote').focus(); toast('พิมพ์คอมเมนต์ก่อน ว่าอะไรไม่ตรง'); return; }
@@ -867,6 +937,7 @@ async function saveReview() {
   });
   if (RV.photo && (!RV.gid || RV.photoShared)) { await IDB.put(gid, RV.photo); thumbCache[gid] = RV.photo; }
   if (RV.big && !RV.gid) await IDB.put(gid + ':big', toSmaller(RV.big));
+  if (RV.hash && !RV.gid) S.imgMem = [{ h: RV.hash, gid, d }, ...(S.imgMem || []).filter(m => m.gid !== gid)].slice(0, 300);
   save(); ADD.sh.close(); RV = null;
   if (location.hash !== '#home' && location.hash !== '') location.hash = '#home'; else rerender();
   toast('บันทึกแล้ว');

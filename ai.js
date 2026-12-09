@@ -95,14 +95,14 @@ function clean(raw) {
 async function call(key, model, parts, signal) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const base = { contents: [{ role: 'user', parts }] };
-  for (const cfg of [{ temperature: 0.2, responseMimeType: 'application/json' }, null]) {
+  for (const cfg of [{ temperature: 0, seed: 7, responseMimeType: 'application/json' }, { temperature: 0, responseMimeType: 'application/json' }, { temperature: 0 }]) {
     const res = await fetch(url, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(cfg ? { ...base, generationConfig: cfg } : base) });
     if (res.ok) {
       const j = await res.json();
       return { ok: true, text: (j.candidates?.[0]?.content?.parts || []).filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text).join('') };
     }
     const t = await res.text();
-    if (res.status === 400 && cfg && !/API_KEY|api key/i.test(t)) continue;
+    if (res.status === 400 && !/API_KEY|api key/i.test(t)) continue;
     return { ok: false, status: res.status, body: t };
   }
   return { ok: false, status: 400, body: '' };
