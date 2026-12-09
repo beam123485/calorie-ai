@@ -448,7 +448,7 @@ function renderWaterFab() {
   if (!fab) { fab = document.createElement('button'); fab.id = 'waterFab'; fab.className = 'water-fab'; fab.type = 'button'; document.body.appendChild(fab); dragFab(fab); }
   fab.hidden = !show; if (!show) return;
   const d = TODAY(), w = waterOf(d), goal = plan().water;
-  fab.setAttribute('aria-label', `ดื่มน้ำ ${fmt(w)} จาก ${fmt(goal)} มล. (กดค้างเพื่อย้ายตำแหน่ง)`);
+  fab.setAttribute('aria-label', `ดื่มน้ำ ${fmt(w)} จาก ${fmt(goal)} มล. (ลากเพื่อย้ายตำแหน่ง)`);
   fab.innerHTML = dropSVG(w / goal) + `<span class="water-pct">${Math.min(100, Math.round(w / goal * 100))}%</span>`;
   placeFab(fab);
 }
@@ -461,25 +461,29 @@ function placeFab(fab) {
   fab.style.bottom = 'auto';
 }
 addEventListener('resize', () => { const f = $('#waterFab'); if (f) placeFab(f); });
+// แตะ = เปิด, แตะแล้วลาก = ย้ายตำแหน่ง (ตามนิ้วแบบลื่นๆ ด้วย requestAnimationFrame)
 function dragFab(fab) {
-  let timer = null, dragging = false, sx = 0, sy = 0, moved = false, id = null;
+  let id = null, sx = 0, sy = 0, ox = 0, oy = 0, dragging = false, raf = 0, nx = 0, ny = 0;
+  const SZ = 64, M = 6;
   fab.addEventListener('contextmenu', e => e.preventDefault());
   fab.addEventListener('pointerdown', e => {
-    id = e.pointerId; sx = e.clientX; sy = e.clientY; moved = false; dragging = false;
+    id = e.pointerId; sx = e.clientX; sy = e.clientY; dragging = false;
+    const r = fab.getBoundingClientRect(); ox = e.clientX - r.left; oy = e.clientY - r.top;
     try { fab.setPointerCapture(id); } catch {}
-    timer = setTimeout(() => { dragging = true; fab.classList.add('dragging'); if (navigator.vibrate) navigator.vibrate(25); }, 380);
   });
+  const paint = () => { raf = 0; fab.style.left = nx + 'px'; fab.style.top = ny + 'px'; fab.style.bottom = 'auto'; };
   fab.addEventListener('pointermove', e => {
     if (e.pointerId !== id) return;
-    if (!dragging) { if (Math.hypot(e.clientX - sx, e.clientY - sy) > 10) { clearTimeout(timer); moved = true; } return; }
+    if (!dragging) { if (Math.hypot(e.clientX - sx, e.clientY - sy) < 6) return; dragging = true; fab.classList.add('dragging'); }
     e.preventDefault();
-    S.settings.waterPos = { x: clamp(e.clientX / innerWidth, 0, 1), y: clamp(e.clientY / innerHeight, 0, 1) };
-    placeFab(fab);
+    nx = clamp(e.clientX - ox, M, innerWidth - SZ - M); ny = clamp(e.clientY - oy, M + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-t')) || 0), innerHeight - SZ - M);
+    if (!raf) raf = requestAnimationFrame(paint);
   });
   const end = e => {
-    if (e.pointerId !== id) return; clearTimeout(timer); id = null;
-    if (dragging) { dragging = false; fab.classList.remove('dragging'); save(); toast('ย้ายปุ่มน้ำแล้ว', 1500); return; }
-    if (!moved && e.type === 'pointerup') openWater();
+    if (e.pointerId !== id) return; id = null;
+    if (!dragging) { if (e.type === 'pointerup') openWater(); return; }
+    dragging = false; fab.classList.remove('dragging');
+    S.settings.waterPos = { x: (nx + SZ / 2) / innerWidth, y: (ny + SZ / 2) / innerHeight }; save();
   };
   fab.addEventListener('pointerup', end); fab.addEventListener('pointercancel', end);
 }
@@ -1098,7 +1102,7 @@ function renderProfile() {
 
   <section class="card" style="margin-top:14px;padding:4px 16px">
     <button class="list-btn" id="pAI">${icon('key')}<span>AI ของฉัน</span><span class="pill" style="flex:none;${keyOk || workerUrl() ? 'color:var(--ok)' : 'color:var(--warn)'}">${keyOk ? 'key ของฉัน' : workerUrl() ? 'พร้อมใช้' : 'ยังไม่ได้ใส่'}</span></button>
-    <button class="list-btn" id="pWpos">${icon('drop')}<span>ย้ายปุ่มน้ำกลับที่เดิม</span><span class="mute xs" style="flex:none">กดค้างที่หยดน้ำเพื่อลากได้</span></button>
+    <button class="list-btn" id="pWpos">${icon('drop')}<span>ย้ายปุ่มน้ำกลับที่เดิม</span><span class="mute xs" style="flex:none">แตะแล้วลากหยดน้ำได้เลย</span></button>
     <button class="list-btn" id="pShare">${icon('share')}<span>ชวนเพื่อนใช้</span>${icon('right')}</button>
     <label class="list-btn">${icon('run')}<span>บวกแคลอรี่จากการออกกำลังเข้างบ</span><span class="switch"><input type="checkbox" id="pEx" ${S.settings.exerciseBack ? 'checked' : ''}><i></i></span></label></section>
 
