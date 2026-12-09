@@ -29,7 +29,7 @@ function toast(msg, ms = 2200) {
 
 // ================= storage =================
 const KEY = 'imyang.v2';
-const DEF = { profile: null, override: null, log: {}, water: {}, ex: {}, weights: [], favs: [], mine: [], settings: { workerUrl: '', exerciseBack: true } };
+const DEF = { profile: null, override: null, log: {}, water: {}, ex: {}, weights: [], favs: [], mine: [], settings: { workerUrl: '', exerciseBack: true, apiKey: '', model: 'auto', mode: 'system', accent: '#7c3aed' } };
 let S;
 try { S = Object.assign(structuredClone(DEF), JSON.parse(localStorage.getItem(KEY)) || {}); } catch { S = structuredClone(DEF); }
 S.settings = Object.assign({}, DEF.settings, S.settings);
@@ -148,25 +148,61 @@ function toJpeg(src, max, q) {
 }
 
 // ================= AI =================
+const aiReady = () => !!(S.settings.apiKey || workerUrl());
 async function analyze(payload) {
-  const url = workerUrl();
-  if (!url) throw Object.assign(new Error('no_worker'), { code: 'no_worker' });
   const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 60000);
   try {
+    if (S.settings.apiKey) return await window.ImyangAI.analyze(S.settings.apiKey, payload, { model: S.settings.model, signal: ctl.signal });
+    const url = workerUrl();
+    if (!url) throw Object.assign(new Error('no_ai'), { code: 'no_ai' });
     const r = await fetch(url + '/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: ctl.signal });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw Object.assign(new Error(j.error || 'http_' + r.status), { code: j.error || 'http_' + r.status });
     return j;
   } finally { clearTimeout(tm); }
 }
+// ---------- ธีม ----------
+const ACCENTS = [['#7c3aed', 'ม่วง'], ['#2563eb', 'น้ำเงิน'], ['#0891b2', 'ฟ้าน้ำทะเล'], ['#059669', 'เขียว'], ['#e11d48', 'ชมพูกุหลาบ'], ['#ea580c', 'ส้ม'], ['#d97706', 'เหลืองอำพัน'], ['#52525b', 'เทา']];
+function applyTheme() {
+  const r = document.documentElement, st = S.settings;
+  if (st.mode === 'light' || st.mode === 'dark') r.dataset.theme = st.mode; else delete r.dataset.theme;
+  r.style.setProperty('--brand', st.accent || '#7c3aed');
+  const dark = st.mode === 'dark' || (st.mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#09090b' : '#ffffff');
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
+// ---------- ตัวเลขนับขึ้น (number ticker) ----------
+const TICK = {};
+function ticks(root) {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  for (const el of $$('[data-tick]', root)) {
+    const to = +el.dataset.tick, key = el.dataset.key || '', from = TICK[key] ?? 0; TICK[key] = to;
+    if (still || from === to) { el.textContent = fmt(to); continue; }
+    const t0 = performance.now(), d = 800;
+    const step = now => { const k = Math.min(1, (now - t0) / d), e = 1 - (1 - k) ** 3; el.textContent = fmt(from + (to - from) * e); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }
+}
+const initials = n => (n || '').trim().slice(0, 1).toUpperCase() || '🙂';
+const avatarHTML = (cls = '') => S.profile?.avatar ? `<span class="avatar ${cls}" style="background-image:url('${S.profile.avatar}')"></span>` : `<span class="avatar ${cls}">${esc(initials(S.profile?.name))}</span>`;
+async function pickAvatar(file) {
+  if (!file || !file.type.startsWith('image/')) return null;
+  const bmp = await loadBitmap(file), side = Math.min(bmp.width, bmp.height), c = document.createElement('canvas');
+  c.width = c.height = 256;
+  c.getContext('2d').drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 256, 256);
+  return c.toDataURL('image/jpeg', 0.85);
+}
 function aiErrorText(e) {
   const c = e.code || e.name || '';
-  if (c === 'no_worker') return 'ยังไม่ได้ตั้งค่า AI — ไปที่ โปรไฟล์ → ตั้งค่า AI';
+  if (c === 'no_worker' || c === 'no_ai') return 'ยังไม่ได้ใส่ Gemini API key — ไปที่ โปรไฟล์ → AI ของฉัน';
+  if (c === 'bad_key') return 'Gemini API key ไม่ถูกต้อง ตรวจที่ โปรไฟล์ → AI ของฉัน';
+  if (c === 'quota') return 'key นี้ใช้ครบโควตาฟรีชั่วคราวแล้ว รอสักครู่หรือพรุ่งนี้ค่อยลองใหม่';
+  if (c === 'forbidden') return 'key นี้ไม่มีสิทธิ์ใช้ Gemini API (ตรวจใน Google AI Studio)';
   if (c === 'daily_limit') return 'ใช้ AI ครบโควตาของวันนี้แล้ว ลองค้นหาเมนูหรือกรอกเองแทนได้';
   if (c === 'AbortError') return 'AI ตอบช้าเกินไป ลองใหม่อีกครั้ง';
   if (c === 'origin_not_allowed') return 'เซิร์ฟเวอร์ AI ไม่อนุญาตเว็บนี้ (ตรวจ ALLOWED_ORIGINS)';
   if (/gemini_429/.test(c)) return 'AI มีคนใช้เยอะ ลองใหม่ในอีกสักครู่';
-  if (e instanceof TypeError) return 'ติดต่อ AI ไม่ได้ ตรวจอินเทอร์เน็ตหรือ URL ของ Worker';
+  if (e instanceof TypeError) return 'ติดต่อ AI ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่';
   return 'AI วิเคราะห์ไม่สำเร็จ ลองใหม่ หรือพิมพ์บอกแทน';
 }
 function itemsFromAI(j) {
@@ -192,16 +228,18 @@ const rerender = () => { const y = scrollY; route(); window.scrollTo(0, y); };
 // ================= onboarding =================
 let OB = null;
 function renderOnboarding(edit = false) {
-  if (!OB) OB = { step: 0, edit, d: Object.assign({ name: '', sex: '', age: 25, height: 165, weight: 60, goal: '', target: 55, pace: 0.5, act: 1.375 }, S.profile || {}) };
-  const d = OB.d, steps = ['welcome', 'body1', 'body2', 'goal', 'pace', 'act', 'done'].filter(s => s !== 'pace' || d.goal !== 'maintain');
+  if (!OB) OB = { step: 0, edit, d: Object.assign({ apiKey: S.settings.apiKey, avatar: '', name: '', sex: '', age: 25, height: 165, weight: 60, goal: '', target: 55, pace: 0.5, act: 1.375 }, S.profile || {}) };
+  const d = OB.d, steps = ['welcome', 'body1', 'body2', 'goal', 'pace', 'act', 'ai', 'done'].filter(s => s !== 'pace' || d.goal !== 'maintain');
   const st = steps[OB.step];
   const bmi = d.weight / (d.height / 100) ** 2;
-  const nextOk = { welcome: true, body1: d.sex && d.age >= 13 && d.age <= 100, body2: d.height >= 120 && d.height <= 230 && d.weight >= 30 && d.weight <= 300, goal: !!d.goal && (d.goal === 'maintain' || (d.target > 25 && (d.goal === 'lose' ? d.target < d.weight : d.target > d.weight))), pace: true, act: true, done: true }[st];
+  const nextOk = { welcome: true, body1: d.sex && d.age >= 13 && d.age <= 100, body2: d.height >= 120 && d.height <= 230 && d.weight >= 30 && d.weight <= 300, goal: !!d.goal && (d.goal === 'maintain' || (d.target > 25 && (d.goal === 'lose' ? d.target < d.weight : d.target > d.weight))), pace: true, act: true, ai: true, done: true }[st];
   let body = '';
-  if (st === 'welcome') body = `
-    <svg class="welcome-plate" viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="94" fill="var(--card)"/><circle cx="100" cy="100" r="80" fill="none" stroke="var(--card2)" stroke-width="14"/><circle cx="100" cy="100" r="80" fill="none" stroke="var(--brand)" stroke-width="14" stroke-dasharray="330 503" stroke-linecap="round" transform="rotate(-90 100 100)"/><path d="M62 118c8-32 68-32 76 0z" fill="var(--card2)"/><circle cx="85" cy="100" r="9" fill="var(--pro)"/><circle cx="108" cy="94" r="8" fill="var(--carb)"/><circle cx="122" cy="108" r="7" fill="var(--fat)"/></svg>
-    <h1>อิ่มยัง?</h1><p class="mute" style="font-size:18px;margin-top:0">ถ่ายรูปจาน AI แยกทุกอย่างให้ ทั้งกรัม แคลอรี่ โปรตีน คาร์บ ไขมัน</p>
-    <label class="f" style="margin-top:22px">อยากให้เราเรียกว่าอะไร<input id="ob-name" value="${esc(d.name)}" placeholder="ชื่อเล่น (ไม่ใส่ก็ได้)" maxlength="20"></label>`;
+  if (st === 'welcome') body = `<div class="hero-ob fade-in">
+    <span class="pill">${icon('sparkle')} AI แยกได้ทุกอย่างในจาน</span>
+    <h1>ถ่ายรูปจาน<br><span class="grad">รู้แคลทันที</span></h1>
+    <p class="mute" style="font-size:17px;margin:12px auto 0;max-width:340px">นับแคลอรี่ โปรตีน คาร์บ ไขมัน จากรูปอาหารไทยและสากล ด้วย Gemini AI</p>
+    <div class="av-wrap" style="width:96px;margin:28px auto 0">${d.avatar ? `<span class="avatar lg" style="background-image:url('${d.avatar}')"></span>` : `<span class="avatar lg">${icon('user')}</span>`}<label aria-label="เลือกรูปโปรไฟล์">${icon('camera')}<input type="file" accept="image/*" hidden id="ob-av"></label></div>
+    <label class="f" style="margin-top:18px;text-align:left">ชื่อที่ให้แอปเรียก<input id="ob-name" value="${esc(d.name)}" placeholder="ชื่อเล่น" maxlength="20"></label></div>`;
   if (st === 'body1') body = `<h1>เกี่ยวกับคุณ</h1><p class="mute">ใช้คำนวณพลังงานที่ร่างกายใช้ต่อวัน (BMR)</p>
     <div class="pick" style="margin-top:18px">${[['m', 'ชาย'], ['f', 'หญิง']].map(([v, l]) => `<button type="button" data-k="sex" data-v="${v}" aria-pressed="${d.sex === v}">${l}</button>`).join('')}</div>
     <label class="f" style="margin-top:20px;text-align:center">อายุ<div class="big-in"><input id="ob-age" type="number" inputmode="numeric" min="13" max="100" value="${d.age}"><span>ปี</span></div></label>`;
@@ -229,6 +267,10 @@ function renderOnboarding(edit = false) {
       ${capped < 0.75 && d.goal === 'lose' ? `<p class="mute sm">เพื่อความปลอดภัย แอปจะจำกัดไม่เกิน ${capped.toFixed(2)} กก./สัปดาห์ (1% ของน้ำหนักตัว)</p>` : ''}`;
   }
   if (st === 'act') body = `<h1>ในหนึ่งสัปดาห์ คุณขยับแค่ไหน</h1><div class="pick" style="margin-top:14px">${ACT.map(([v, l, s]) => `<button type="button" data-k="act" data-v="${v}" aria-pressed="${d.act === v}">${l}<small>${s}</small></button>`).join('')}</div>`;
+  if (st === 'ai') body = `<h1>เชื่อม AI ของคุณ</h1><p class="mute">แอปใช้ Gemini ของ Google ด้วย API key ของคุณเอง ฟรี และ key เก็บอยู่ในเครื่องนี้เท่านั้น</p>
+    <ol class="steps-list"><li>เปิด <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> แล้วล็อกอิน Gmail</li><li>กด <b>Create API key</b> แล้วคัดลอก (ขึ้นต้นด้วย AIza…)</li><li>กลับมาวางในช่องด้านล่าง</li></ol>
+    <label class="f" style="margin-top:16px">Gemini API key<div class="keybox"><input id="ob-key" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…" value="${esc(d.apiKey || '')}"><button class="btn line" type="button" id="ob-test">ทดสอบ</button></div></label>
+    <div id="ob-kr" style="margin-top:10px"></div><p class="mute xs" style="margin-top:12px">ข้ามไปก่อนได้ ใส่ทีหลังที่ โปรไฟล์ → AI ของฉัน (ระหว่างนี้ใช้ค้นหา/บาร์โค้ด/กรอกเองได้)</p>`;
   if (st === 'done') {
     const P = { ...d }, pl = plan(P, d.weight);
     const wk = d.goal === 'maintain' || !pl.actualPace ? 0 : Math.abs(d.weight - d.target) / pl.actualPace;
@@ -242,10 +284,13 @@ function renderOnboarding(edit = false) {
   }
   $('#view').innerHTML = `<div class="ob"><div class="prog"><i style="width:${(OB.step + 1) / steps.length * 100}%"></i></div><div class="body">${body}</div>
     <div class="foot">${OB.step ? `<button class="btn line" id="ob-back" aria-label="ย้อนกลับ">${icon('left')}</button>` : (OB.edit ? `<button class="btn line" id="ob-cancel">ยกเลิก</button>` : '')}
-    <button class="btn pri" id="ob-next" ${nextOk ? '' : 'disabled'}>${st === 'done' ? 'เริ่มใช้งาน' : 'ถัดไป'}</button></div></div>`;
+    <button class="btn ${st === 'done' || st === 'welcome' ? 'shine' : 'pri'}" id="ob-next" ${nextOk ? '' : 'disabled'}>${st === 'done' ? 'เริ่มใช้งาน' : st === 'welcome' ? 'เริ่มกันเลย' : st === 'ai' && !d.apiKey ? 'ข้ามไปก่อน' : 'ถัดไป'}</button></div></div>`;
   const num = (id, k) => { const el = $(id); if (el) el.addEventListener('input', () => { d[k] = parseFloat(el.value) || 0; const b = $('#ob-next'); if (b) b.disabled = !1; }); };
   num('#ob-age', 'age'); num('#ob-h', 'height'); num('#ob-w', 'weight'); num('#ob-t', 'target');
   $('#ob-name')?.addEventListener('input', e => d.name = e.target.value.trim());
+  $('#ob-av')?.addEventListener('change', async e => { const a = await pickAvatar(e.target.files[0]); if (a) { d.avatar = a; renderOnboarding(); } });
+  $('#ob-key')?.addEventListener('input', e => { d.apiKey = e.target.value.trim(); $('#ob-next').textContent = d.apiKey ? 'ถัดไป' : 'ข้ามไปก่อน'; });
+  $('#ob-test')?.addEventListener('click', () => testKeyUI(d.apiKey, $('#ob-kr')));
   $$('.pick button').forEach(b => b.addEventListener('click', () => { const k = b.dataset.k; d[k] = ['pace', 'act'].includes(k) ? +b.dataset.v : b.dataset.v; if (k === 'goal' && b.dataset.v !== 'maintain' && (d.goal === 'lose' ? d.target >= d.weight : d.target <= d.weight)) d.target = Math.round(d.weight + (d.goal === 'lose' ? -5 : 4)); renderOnboarding(); }));
   $('#ob-back')?.addEventListener('click', () => { OB.step--; renderOnboarding(); });
   $('#ob-cancel')?.addEventListener('click', () => { OB = null; location.hash = '#profile'; route(); });
@@ -256,7 +301,8 @@ function renderOnboarding(edit = false) {
     if (st === 'goal' && !nextOkGoal(d)) { toast('เลือกเป้าหมาย และตั้งน้ำหนักเป้าหมายให้สอดคล้อง'); return; }
     if (st !== 'done') { OB.step++; renderOnboarding(); window.scrollTo(0, 0); return; }
     const first = !S.profile;
-    S.profile = { name: d.name, sex: d.sex, age: d.age, height: d.height, weight: first ? d.weight : S.profile.weight, target: d.target, goal: d.goal, pace: d.pace, act: d.act, start: S.profile?.start || TODAY() };
+    if (d.apiKey) S.settings.apiKey = d.apiKey;
+    S.profile = { avatar: d.avatar || '', name: d.name, sex: d.sex, age: d.age, height: d.height, weight: first ? d.weight : S.profile.weight, target: d.target, goal: d.goal, pace: d.pace, act: d.act, start: S.profile?.start || TODAY() };
     if (first || curWeight() !== d.weight) logWeight(d.weight, TODAY());
     save(); OB = null; location.hash = first ? '#home' : '#profile'; route();
     if (first) toast('เริ่มกันเลย! กด + เพื่อบันทึกมื้อแรก');
@@ -286,16 +332,16 @@ function renderHome() {
   const k = viewDate, pl = plan(), tot = dayTotals(k), ex = burned(k), budget = pl.kcal + (S.settings.exerciseBack ? ex : 0);
   const left = budget - tot.kcal, st = streak(), entries = S.log[k] || [];
   const w = S.water[k] || 0, glasses = Math.max(8, Math.ceil(pl.water / 250));
-  const macro = (l, v, t, col) => `<div class="mac"><div class="lbl"><span>${l}</span></div><div class="val">${fmt(v)}<small> / ${t} ก.</small></div><div class="bar"><i style="width:${clamp(v / t * 100, 0, 100)}%;background:${v > t * 1.15 ? 'var(--warn)' : col}"></i></div></div>`;
+  const macro = (l, v, t, col) => `<div class="mac"><div class="lbl"><i style="background:${col}"></i><span>${l}</span></div><div class="val">${fmt(v)}<small> / ${t} ก.</small></div><div class="bar"><i style="width:${clamp(v / t * 100, 0, 100)}%;background:${v > t * 1.15 ? 'var(--warn)' : col}"></i></div></div>`;
   const groups = {};
   for (const e of entries) ((groups[e.meal] ||= {})[e.gid] ||= []).push(e);
-  $('#view').innerHTML = `
-  <div class="top"><div class="hello"><div class="mute sm">${greet()}${S.profile.name ? ' ' + esc(S.profile.name) : ''}</div><h1>${k === TODAY() ? 'วันนี้กินอะไรดี' : esc(thDate(k))}</h1></div>
+  $('#view').innerHTML = `<div class="fade-in">
+  <div class="top"><a href="#profile" aria-label="โปรไฟล์">${avatarHTML()}</a><div class="hello"><div class="eyebrow">${greet()}${S.profile.name ? ' ' + esc(S.profile.name) : ''}</div><h1>${k === TODAY() ? 'วันนี้กินอะไรดี' : esc(thDate(k))}</h1></div>
     ${st ? `<span class="streak" title="บันทึกต่อเนื่อง">${icon('flame')}${st} วัน</span>` : ''}</div>
   <div class="datebar"><button class="icon-btn" id="dPrev" aria-label="วันก่อนหน้า">${icon('left')}</button><b>${esc(thDate(k, { weekday: 'short', day: 'numeric', month: 'short' }))}${k === TODAY() ? '' : ' · ' + fromKey(k).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}</b><button class="icon-btn" id="dNext" aria-label="วันถัดไป" ${k >= TODAY() ? 'disabled style="opacity:.3"' : ''}>${icon('right')}</button></div>
-  <section class="card hero">
-    <div class="ring">${ringSVG(tot.kcal / budget, left < 0)}<div class="c"><div class="mute sm">${left >= 0 ? 'กินได้อีก' : 'เกินเป้า'}</div><div class="num ${left < 0 ? 'over' : ''}">${fmt(Math.abs(left))}</div><div class="mute sm">kcal</div></div></div>
-    <div class="trio"><div><div class="mute xs">เป้าหมาย</div><div class="num">${fmt(pl.kcal)}</div></div><div><div class="mute xs">กินแล้ว</div><div class="num">${fmt(tot.kcal)}</div></div><div><div class="mute xs">ออกกำลัง</div><div class="num">${ex ? '+' + fmt(ex) : '0'}</div></div></div>
+  <section class="card hero beam">
+    <div class="ring">${ringSVG(tot.kcal / budget, left < 0)}<div class="c"><div class="mute sm">${left >= 0 ? 'กินได้อีก' : 'เกินเป้า'}</div><div class="num ${left < 0 ? 'over' : ''}" data-tick="${Math.round(Math.abs(left))}" data-key="left">${fmt(Math.abs(left))}</div><div class="mute sm">kcal</div></div></div>
+    <div class="trio"><div><div class="mute xs">เป้าหมาย</div><div class="num">${fmt(pl.kcal)}</div></div><div><div class="mute xs">กินแล้ว</div><div class="num" data-tick="${Math.round(tot.kcal)}" data-key="eat">${fmt(tot.kcal)}</div></div><div><div class="mute xs">ออกกำลัง</div><div class="num">${ex ? '+' + fmt(ex) : '0'}</div></div></div>
   </section>
   <section class="card" style="margin-top:14px">
     <div class="macros">${macro('โปรตีน', tot.p, pl.p, 'var(--pro)')}${macro('คาร์บ', tot.c, pl.c, 'var(--carb)')}${macro('ไขมัน', tot.f, pl.f, 'var(--fat)')}</div>
@@ -311,7 +357,8 @@ function renderHome() {
       : `<div class="empty-meal">ยังไม่มีรายการ</div>`}</section>`; }).join('')}
   <section class="card" style="margin-top:14px"><div class="row sp"><h3 style="font-size:17px">${icon('run')} ออกกำลังกาย</h3><button class="icon-btn add" id="exAdd" aria-label="เพิ่มการออกกำลังกาย" style="color:var(--brand)">${icon('plus')}</button></div>
     ${(S.ex[k] || []).map(x => `<div class="row sp" style="padding:8px 0;border-top:1px solid var(--line)"><span>${esc(x.name)} <span class="mute sm">${x.min} นาที</span></span><span class="row"><b class="num">+${fmt(x.kcal)}</b><button class="icon-btn" data-exdel="${x.id}" aria-label="ลบ">${icon('trash')}</button></span></div>`).join('') || '<div class="empty-meal">ยังไม่มี</div>'}
-    ${S.settings.exerciseBack ? '' : '<div class="mute xs" style="margin-top:6px">ไม่นำแคลอรี่ที่เผาผลาญมาบวกเพิ่มในงบ (เปลี่ยนได้ที่โปรไฟล์)</div>'}</section>`;
+    ${S.settings.exerciseBack ? '' : '<div class="mute xs" style="margin-top:6px">ไม่นำแคลอรี่ที่เผาผลาญมาบวกเพิ่มในงบ (เปลี่ยนได้ที่โปรไฟล์)</div>'}</section></div>`;
+  ticks($('#view'));
   $('#dPrev').onclick = () => { viewDate = addDays(viewDate, -1); rerender(); };
   $('#dNext').onclick = () => { if (viewDate < TODAY()) { viewDate = addDays(viewDate, 1); rerender(); } };
   const setW = ml => { S.water[k] = clamp(ml, 0, 8000); save(); rerender(); };
@@ -351,17 +398,17 @@ function renderAdd() {
   stopScanner();
   const b = ADD.sh.body, m = ADD.mode;
   try { localStorage.setItem('imyang.mode', m); } catch {}
-  const noAI = !workerUrl() && (m === 'photo' || m === 'text');
+  const noAI = !aiReady() && (m === 'photo' || m === 'text');
   b.innerHTML = `<div class="modes">${MODES.map(([v, ic, l]) => `<button data-mode="${v}" aria-pressed="${v === m}">${icon(ic)}${l}</button>`).join('')}</div>
-    ${noAI ? `<div class="note" style="margin-bottom:12px">ยังไม่ได้ตั้งค่า AI จึงใช้ได้แค่ ค้นหา / บาร์โค้ด / กรอกเอง <a href="#profile" id="goAI">ตั้งค่า AI</a></div>` : ''}<div id="addBody"></div>`;
+    ${noAI ? `<div class="note info" style="margin-bottom:12px">ใส่ Gemini API key ของคุณก่อน (ฟรี ใช้เวลา 1 นาที) จึงจะถ่ายรูปให้ AI ได้ <button class="btn line" id="goAI" style="margin-top:10px;width:100%">${icon('key')} ใส่ API key</button></div>` : ''}<div id="addBody"></div>`;
   $$('[data-mode]', b).forEach(x => x.onclick = () => { ADD.mode = x.dataset.mode; renderAdd(); });
-  $('#goAI')?.addEventListener('click', () => ADD.sh.close());
+  $('#goAI')?.addEventListener('click', () => { ADD.sh.close(); openAISettings(); });
   ({ photo: addPhoto, text: addText, search: addSearch, barcode: addBarcode, quick: addQuick })[m]($('#addBody'));
 }
 function addPhoto(el) {
   el.innerHTML = `<div class="drop" id="drop"><div class="big">${icon('camera')}</div><b style="font-size:18px">ถ่ายรูปอาหารทั้งจาน</b>
     <p class="mute sm" style="margin:4px 0 16px">ถ่ายจากด้านบนหรือเฉียงเล็กน้อย ให้เห็นจาน/ช้อนเพื่อกะขนาด ใส่หลายจานในรูปเดียวได้</p>
-    <div class="row wrap" style="justify-content:center"><label class="btn pri">${icon('camera')} ถ่ายรูป<input type="file" accept="image/*" capture="environment" hidden id="pCam"></label>
+    <div class="row wrap" style="justify-content:center"><label class="btn shine">${icon('camera')} ถ่ายรูป<input type="file" accept="image/*" capture="environment" hidden id="pCam"></label>
     <label class="btn line">${icon('image')} เลือกจากคลังภาพ<input type="file" accept="image/*" hidden id="pLib"></label></div></div>
     <label class="f" style="margin-top:14px">บอก AI เพิ่ม (ไม่บังคับ)<input id="pHint" placeholder="เช่น กินไปครึ่งจาน, ไม่กินหนัง, หวานน้อย" maxlength="200"></label>`;
   const go = f => f && f.type.startsWith('image/') && runPhoto(f, $('#pHint').value);
@@ -391,7 +438,7 @@ async function runPhoto(file, hint) {
 function addText(el, pre = '') {
   el.innerHTML = `<label class="f">เล่าให้ AI ฟังว่ากินอะไร ปริมาณเท่าไร<textarea id="tIn" placeholder="เช่น ข้าวมันไก่ต้ม 1 จาน ขอหนังน้อย กับน้ำซุป และชาไทยเย็นหวานน้อย 1 แก้ว" maxlength="600">${esc(pre)}</textarea></label>
     <div class="chips" style="margin-top:10px">${['กะเพราหมูสับไข่ดาว 1 จาน', 'ก๋วยเตี๋ยวเรือ 2 ชาม', 'ส้มตำไทย + ไก่ย่าง 1 ชิ้น + ข้าวเหนียว 1 ห่อ', 'ลาเต้เย็นหวานน้อย 22 oz'].map(s => `<button class="chip" data-s="${esc(s)}">${esc(s)}</button>`).join('')}</div>
-    <button class="btn pri full" id="tGo" style="margin-top:14px">${icon('sparkle')} ให้ AI คำนวณ</button><div id="tOut"></div>`;
+    <button class="btn shine full" id="tGo" style="margin-top:14px">${icon('sparkle')} ให้ AI คำนวณ</button><div id="tOut"></div>`;
   $$('[data-s]', el).forEach(c => c.onclick = () => { $('#tIn').value = c.dataset.s; });
   $('#tGo').onclick = async () => {
     const text = $('#tIn').value.trim(); if (!text) { $('#tIn').focus(); return; }
@@ -534,7 +581,7 @@ function renderReview() {
   ${RV.assumptions?.length || RV.tip ? `<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">AI คิดจากอะไร</summary><ul class="sm" style="padding-left:18px">${RV.assumptions.map(a => `<li>${esc(a)}</li>`).join('')}</ul>${RV.tip ? `<p class="sm" style="margin:6px 0 0">💡 ${esc(RV.tip)}</p>` : ''}</details>` : ''}
   ${RV.src === 'ai' && (RV.big || RV.text) ? `<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">ไม่ตรง? บอก AI แล้ววิเคราะห์ใหม่</summary><div class="row" style="margin-top:10px"><input id="rvHint" placeholder="เช่น นี่คือข้าวผัดปู, ข้าวแค่ 1 ทัพพี"><button class="btn pri" id="rvRe">ใหม่</button></div></details>` : ''}
   <div style="margin-top:16px"><div class="mute sm" style="margin-bottom:6px">มื้อ · ${esc(thDate(RV.date))}</div><div class="seg">${MEAL_ORDER.map(m => `<button data-meal="${m}" aria-pressed="${RV.meal === m}">${MEALS[m].replace('มื้อ', '')}</button>`).join('')}</div></div>
-  <div class="sticky-save"><button class="btn pri full" id="rvSave" ${RV.items.length ? '' : 'disabled'}>${icon('check')} ${RV.gid ? 'บันทึกการแก้ไข' : 'บันทึก'} · ${fmt(t.kcal)} kcal</button>
+  <div class="sticky-save"><button class="btn shine full" id="rvSave" ${RV.items.length ? '' : 'disabled'}>${icon('check')} ${RV.gid ? 'บันทึกการแก้ไข' : 'บันทึก'} · ${fmt(t.kcal)} kcal</button>
     ${RV.gid ? `<button class="btn ghost full" id="rvDel" style="color:var(--warn);margin-top:6px">${icon('trash')} ลบมื้อนี้</button>` : ''}</div>`;
   const upd = () => renderReview();
   $('#rvT').oninput = e => RV.title = e.target.value;
@@ -623,7 +670,7 @@ function renderProgress() {
   const remain = P.goal === 'maintain' ? 0 : Math.abs(cw - P.target), wk = pl.actualPace ? remain / pl.actualPace : 0;
   const reached = P.goal === 'lose' ? cw <= P.target : P.goal === 'gain' ? cw >= P.target : false;
   const ac = avg('p') * 4 + avg('c') * 4 + avg('f') * 9 || 1;
-  $('#view').innerHTML = `<div class="top"><div class="hello"><h1>ความคืบหน้า</h1></div></div>
+  $('#view').innerHTML = `<div class="top"><div class="hello"><div class="eyebrow">ภาพรวม</div><h1>ความคืบหน้า</h1></div><a href="#profile">${avatarHTML()}</a></div>
   <section class="card"><div class="row sp"><h3 style="font-size:18px">น้ำหนัก</h3><button class="btn pri" id="wLog" style="min-height:40px;padding:6px 14px">${icon('scale')} บันทึก</button></div>
     <div class="kpis" style="margin-top:12px"><div><div class="mute xs">ตอนนี้</div><div class="num">${fmt(cw, 1)}</div></div><div><div class="mute xs">เปลี่ยนไป</div><div class="num" style="color:${(cw - sw) * (P.goal === 'gain' ? 1 : -1) >= 0 ? 'var(--ok)' : 'var(--warn)'}">${cw - sw > 0 ? '+' : ''}${fmt(cw - sw, 1)}</div></div><div><div class="mute xs">เป้าหมาย</div><div class="num">${P.goal === 'maintain' ? fmt(P.weight, 1) : fmt(P.target, 1)}</div></div></div>
     <div class="fig" id="wFig"></div>
@@ -690,7 +737,7 @@ function renderFoods() {
     if (recent.length >= 40) break;
   }
   const list = FTAB === 'recent' ? recent : FTAB === 'fav' ? S.favs : S.mine;
-  $('#view').innerHTML = `<div class="top"><div class="hello"><h1>เมนูของฉัน</h1><div class="mute sm">แตะเพื่อเพิ่มซ้ำได้ทันที</div></div></div>
+  $('#view').innerHTML = `<div class="top"><div class="hello"><div class="eyebrow">แตะเพื่อเพิ่มซ้ำได้ทันที</div><h1>เมนูของฉัน</h1></div><a href="#profile">${avatarHTML()}</a></div>
     <div class="seg" style="margin-bottom:14px">${[['recent', 'กินบ่อย/ล่าสุด'], ['fav', 'ที่ชอบ'], ['mine', 'ที่สร้างเอง']].map(([v, l]) => `<button data-ft="${v}" aria-pressed="${FTAB === v}">${l}</button>`).join('')}</div>
     <section class="card" style="padding:6px 16px">${list.length ? list.map((f, i) => `<div class="row"><button class="res" data-i="${i}"><span class="nm"><b>${esc(f.name)}</b><div class="mute xs">${FTAB === 'recent' ? `${esc(thDate(f.d))} · ${f.items.length > 1 ? f.items.length + ' รายการ' : esc(f.items[0].serving || '')}` : esc(f.serving || '')}</div></span><span class="k">${fmt(f.kcal)}</span></button>${FTAB !== 'recent' ? `<button class="icon-btn" data-del="${i}" aria-label="ลบ">${icon('trash')}</button>` : ''}</div>`).join('')
       : `<p class="mute" style="padding:18px 0;text-align:center">${FTAB === 'fav' ? 'กดรูปดาวตอนค้นหาเมนู เพื่อเก็บไว้ที่นี่' : FTAB === 'mine' ? 'สร้างได้จาก + → กรอกเอง' : 'ยังไม่มีประวัติ'}</p>`}</section>`;
@@ -711,34 +758,75 @@ function renderFoods() {
 
 // ================= profile =================
 function renderProfile() {
-  const P = S.profile, pl = plan();
-  $('#view').innerHTML = `<div class="top"><div class="hello"><h1>${esc(P.name || 'โปรไฟล์')}</h1><div class="mute sm">${P.sex === 'm' ? 'ชาย' : 'หญิง'} · ${P.age} ปี · ${P.height} ซม. · ${fmt(curWeight(), 1)} กก. · BMI ${pl.bmi.toFixed(1)}</div></div></div>
-  <section class="card"><div class="row sp"><h3 style="font-size:18px">แผนต่อวัน</h3><span class="mute sm">${{ lose: 'ลดน้ำหนัก', maintain: 'รักษาน้ำหนัก', gain: 'เพิ่มน้ำหนัก' }[P.goal]}${P.goal !== 'maintain' ? ' → ' + P.target + ' กก.' : ''}</span></div>
-    <div class="plan" style="margin-top:12px"><div><div class="mute xs">แคลอรี่</div><div class="num" style="color:var(--brand)">${fmt(pl.kcal)}</div></div><div><div class="mute xs">ร่างกายใช้ (TDEE)</div><div class="num">${fmt(pl.tdee)}</div></div>
-    <div><div class="mute xs" style="color:var(--pro)">โปรตีน</div><div class="num">${pl.p} ก.</div></div><div><div class="mute xs" style="color:var(--carb)">คาร์บ</div><div class="num">${pl.c} ก.</div></div><div><div class="mute xs" style="color:var(--fat)">ไขมัน</div><div class="num">${pl.f} ก.</div></div><div><div class="mute xs">น้ำ</div><div class="num">${fmt(pl.water / 1000, 1)} ล.</div></div></div>
-    ${pl.floored ? '<div class="note" style="margin-top:10px">เป้าแคลอรี่ถูกตั้งไว้ที่ขั้นต่ำเพื่อความปลอดภัย</div>' : ''}${S.override?.kcal || S.override?.tdee ? `<div class="note info" style="margin-top:10px">ใช้ค่าที่ปรับเอง${S.override.kcal ? ` (แคลอรี่ ${fmt(S.override.kcal)})` : ''}${S.override.tdee ? ' (TDEE จากข้อมูลจริง)' : ''}</div>` : ''}</section>
+  const P = S.profile, pl = plan(), cw = curWeight(), sw0 = S.weights[0]?.kg ?? P.weight;
+  const days = Object.values(S.log).filter(x => x.length).length;
+  const keyOk = !!S.settings.apiKey;
+  $('#view').innerHTML = `<div class="fade-in">
+  <section class="card profile-head beam">
+    <div class="av-wrap">${avatarHTML('lg')}<label aria-label="เปลี่ยนรูปโปรไฟล์">${icon('camera')}<input type="file" accept="image/*" hidden id="avIn"></label></div>
+    <h1>${esc(P.name || 'ตั้งชื่อของคุณ')}</h1>
+    <div class="mute sm" style="margin-top:4px">${P.sex === 'm' ? 'ชาย' : 'หญิง'} · ${P.age} ปี · ${P.height} ซม. · ${fmt(cw, 1)} กก.</div>
+    <div class="row" style="margin-top:12px;gap:8px"><button class="btn line" id="pName" style="min-height:38px;padding:6px 14px">แก้ชื่อ</button>${P.avatar ? `<button class="btn ghost" id="avDel" style="min-height:38px;padding:6px 12px;color:var(--mute)">ลบรูป</button>` : ''}</div>
+    <div class="stats3"><div><div class="num" data-tick="${streak()}" data-key="pst">${streak()}</div><div class="mute xs">วันติดต่อกัน</div></div><div><div class="num" data-tick="${days}" data-key="pdays">${days}</div><div class="mute xs">วันที่บันทึก</div></div><div><div class="num">${cw - sw0 > 0 ? '+' : ''}${fmt(cw - sw0, 1)}</div><div class="mute xs">กก. ตั้งแต่เริ่ม</div></div></div>
+  </section>
+
+  <section class="card" style="margin-top:14px"><div class="row sp"><h3 style="font-size:16px">แผนต่อวัน</h3><span class="mute sm">${{ lose: 'ลดน้ำหนัก', maintain: 'รักษาน้ำหนัก', gain: 'เพิ่มน้ำหนัก' }[P.goal]}${P.goal !== 'maintain' ? ' → ' + P.target + ' กก.' : ''}</span></div>
+    <div class="plan" style="margin-top:12px"><div><div class="eyebrow">แคลอรี่</div><div class="num" style="color:var(--brand)">${fmt(pl.kcal)}</div></div><div><div class="eyebrow">ร่างกายใช้ (TDEE)</div><div class="num">${fmt(pl.tdee)}</div></div>
+    <div><div class="eyebrow" style="color:var(--pro)">โปรตีน</div><div class="num">${pl.p} ก.</div></div><div><div class="eyebrow" style="color:var(--carb)">คาร์บ</div><div class="num">${pl.c} ก.</div></div><div><div class="eyebrow" style="color:var(--fat)">ไขมัน</div><div class="num">${pl.f} ก.</div></div><div><div class="eyebrow">น้ำ</div><div class="num">${fmt(pl.water / 1000, 1)} ล.</div></div></div>
+    ${pl.floored ? '<div class="note" style="margin-top:10px">เป้าแคลอรี่ถูกตั้งไว้ที่ขั้นต่ำเพื่อความปลอดภัย</div>' : ''}${S.override?.kcal || S.override?.tdee ? `<div class="note info" style="margin-top:10px">ใช้ค่าที่ปรับเอง${S.override.kcal ? ` (แคลอรี่ ${fmt(S.override.kcal)})` : ''}${S.override.tdee ? ' (TDEE จากข้อมูลจริง)' : ''}</div>` : ''}
+    <div class="row" style="margin-top:12px;gap:8px"><button class="btn line" id="pEdit" style="flex:1">${icon("user")} แก้ข้อมูล</button><button class="btn line" id="pCustom" style="flex:1">${icon('bolt')} ปรับเป้าเอง</button></div></section>
+
+  <section class="card" style="margin-top:14px"><div class="row sp"><h3 style="font-size:16px">${icon('palette')} หน้าตาแอป</h3></div>
+    <div class="seg" style="margin-top:12px">${[['light', 'สว่าง'], ['dark', 'มืด'], ['system', 'ตามเครื่อง']].map(([v, l]) => `<button data-mode="${v}" aria-pressed="${(S.settings.mode || 'system') === v}">${l}</button>`).join('')}</div>
+    <div class="eyebrow" style="margin-top:14px">สีธีม</div>
+    <div class="swatches">${ACCENTS.map(([c, n]) => `<button class="sw" data-acc="${c}" style="background:${c}" aria-label="สี${n}" aria-pressed="${S.settings.accent === c}">${S.settings.accent === c ? icon('check') : ''}</button>`).join('')}
+      <label class="sw" style="background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);position:relative" aria-label="เลือกสีเอง"><input type="color" id="accCustom" value="${esc(S.settings.accent)}" style="opacity:0;position:absolute;inset:0;width:100%;height:100%;min-height:0;padding:0;cursor:pointer"></label></div></section>
+
   <section class="card" style="margin-top:14px;padding:4px 16px">
-    <button class="list-btn" id="pEdit">${icon('user')}<span>แก้ข้อมูลร่างกายและเป้าหมาย</span>${icon('right')}</button>
-    <button class="list-btn" id="pCustom">${icon('bolt')}<span>ปรับแคลอรี่/สารอาหารเอง</span>${icon('right')}</button>
-    <button class="list-btn" id="pAI">${icon('sparkle')}<span>ตั้งค่า AI</span><span class="mute sm" style="flex:none">${workerUrl() ? 'เชื่อมต่อแล้ว' : 'ยังไม่ได้ตั้ง'}</span>${icon('right')}</button>
+    <button class="list-btn" id="pAI">${icon('key')}<span>AI ของฉัน (Gemini API key)</span><span class="pill" style="flex:none;${keyOk ? 'color:var(--ok)' : 'color:var(--warn)'}">${keyOk ? 'เชื่อมแล้ว' : workerUrl() ? 'ใช้ Worker' : 'ยังไม่ได้ใส่'}</span></button>
+    <button class="list-btn" id="pShare">${icon('share')}<span>ชวนเพื่อนใช้</span>${icon('right')}</button>
     <label class="list-btn">${icon('run')}<span>บวกแคลอรี่จากการออกกำลังเข้างบ</span><span class="switch"><input type="checkbox" id="pEx" ${S.settings.exerciseBack ? 'checked' : ''}><i></i></span></label></section>
+
   <section class="card" style="margin-top:14px;padding:4px 16px">
-    <button class="list-btn" id="pExport">${icon('check')}<span>สำรองข้อมูล (ไฟล์ .json)</span></button>
-    <label class="list-btn">${icon('left')}<span>กู้คืนจากไฟล์สำรอง</span><input type="file" accept="application/json,.json" id="pImport" hidden></label>
-    <button class="list-btn" id="pCsv">${icon('chart')}<span>ส่งออกบันทึกอาหาร (CSV สำหรับ Excel)</span></button>
+    <button class="list-btn" id="pExport">${icon('download')}<span>สำรองข้อมูล (.json)</span></button>
+    <label class="list-btn">${icon('upload')}<span>กู้คืนจากไฟล์สำรอง</span><input type="file" accept="application/json,.json" id="pImport" hidden></label>
+    <button class="list-btn" id="pCsv">${icon('chart')}<span>ส่งออกบันทึกอาหาร (CSV)</span></button>
     <button class="list-btn" id="pWipe" style="color:var(--warn)">${icon('trash')}<span>ลบข้อมูลทั้งหมดในเครื่องนี้</span></button></section>
   <details class="card" style="margin-top:14px"><summary style="cursor:pointer;font-weight:600">วิธีคำนวณและความแม่นยำ</summary><div class="sm">
-    <p><b>AI วิเคราะห์รูป:</b> ใช้ Google Gemini แยกอาหารทุกอย่างในจาน ประมาณกรัมจากขนาดจาน/ช้อน แล้วคิดสารอาหารโดยอิงค่าอาหารไทยและ USDA ค่าแคลอรี่คำนวณจากโปรตีน×4 + คาร์บ×4 + ไขมัน×9 เพื่อให้ตัวเลขสอดคล้องกันเสมอ ปรับกรัมเองได้ทุกรายการ</p>
-    <p><b>ความคลาดเคลื่อน:</b> การประมาณจากรูปผิดได้ราว 15–30% โดยเฉพาะน้ำมันและน้ำตาลที่มองไม่เห็น ถ้าอยากแม่นขึ้น: ถ่ายให้เห็นจานทั้งใบ บอก AI เพิ่ม (เช่น "หวานน้อย") และสแกนบาร์โค้ดสำหรับของที่มีฉลาก</p>
-    <p><b>เป้าหมาย:</b> BMR จากสมการ Mifflin–St Jeor × ระดับกิจกรรม = TDEE, ลด/เพิ่ม 7,700 kcal ต่อ 1 กก. ไม่เกิน 1% ของน้ำหนักตัวต่อสัปดาห์ ขั้นต่ำ 1,200 (หญิง) / 1,500 (ชาย) kcal โปรตีน 1.4–1.8 ก./กก. ไขมัน 28% ของพลังงาน</p>
-    <p><b>เผาผลาญจริง:</b> เมื่อมีข้อมูลพอ แอปคำนวณ TDEE จริงจากการกินเฉลี่ยและแนวโน้มน้ำหนัก (เหมือนแอปพรีเมียมแบบ adaptive)</p>
-    <p class="mute">ข้อมูลทั้งหมดอยู่ในเครื่องนี้ รูปจะถูกส่งไปให้ AI วิเคราะห์เท่านั้น ไม่ได้เก็บไว้บนเซิร์ฟเวอร์ แอปนี้ใช้เพื่อการประมาณ ไม่ใช่คำแนะนำทางการแพทย์</p></div></details>`;
+    <p><b>AI วิเคราะห์รูป:</b> Google Gemini แยกอาหารทุกอย่างในจาน ประมาณกรัมจากขนาดจาน/ช้อน แล้วคิดสารอาหารโดยอิงค่าอาหารไทยและ USDA แคลอรี่คำนวณจาก โปรตีน×4 + คาร์บ×4 + ไขมัน×9 เสมอ ปรับกรัมเองได้ทุกรายการ</p>
+    <p><b>ความคลาดเคลื่อน:</b> การประมาณจากรูปผิดได้ราว 15–30% โดยเฉพาะน้ำมันและน้ำตาลที่มองไม่เห็น บอก AI เพิ่ม (เช่น "หวานน้อย") หรือสแกนบาร์โค้ดจะแม่นขึ้น</p>
+    <p><b>เป้าหมาย:</b> BMR (Mifflin–St Jeor) × กิจกรรม = TDEE, 7,700 kcal ต่อ 1 กก. ไม่เกิน 1% ของน้ำหนักต่อสัปดาห์ ขั้นต่ำ 1,200 (หญิง) / 1,500 (ชาย) kcal</p>
+    <p class="mute">ข้อมูลและ API key อยู่ในเครื่องนี้เท่านั้น รูปถูกส่งไปที่ Google Gemini เพื่อวิเคราะห์ (key ฟรี Google อาจนำข้อมูลไปปรับปรุงบริการ) แอปนี้ใช้เพื่อการประมาณ ไม่ใช่คำแนะนำทางการแพทย์</p></div></details></div>`;
+  ticks($('#view'));
+  $('#avIn').onchange = async e => { const a = await pickAvatar(e.target.files[0]); if (a) { S.profile.avatar = a; save(); rerender(); toast('เปลี่ยนรูปโปรไฟล์แล้ว'); } };
+  $('#avDel')?.addEventListener('click', () => { S.profile.avatar = ''; save(); rerender(); });
+  $('#pName').onclick = () => { const sh = sheet('ชื่อของคุณ', `<input id="nmIn" maxlength="20" value="${esc(P.name)}" placeholder="ชื่อเล่น"><button class="btn pri full" id="nmSave" style="margin-top:12px">บันทึก</button>`); $('#nmIn').focus(); $('#nmSave').onclick = () => { S.profile.name = $('#nmIn').value.trim(); save(); sh.close(); rerender(); }; };
+  $$('[data-mode]').forEach(b => b.onclick = () => { S.settings.mode = b.dataset.mode; save(); applyTheme(); rerender(); });
+  $$('[data-acc]').forEach(b => b.onclick = () => { S.settings.accent = b.dataset.acc; save(); applyTheme(); rerender(); });
+  $('#accCustom').onchange = e => { S.settings.accent = e.target.value; save(); applyTheme(); rerender(); };
   $('#pEdit').onclick = () => { OB = null; renderOnboarding(true); OB.step = 1; renderOnboarding(true); };
   $('#pCustom').onclick = openCustom; $('#pAI').onclick = openAISettings;
+  $('#pShare').onclick = openShare;
   $('#pEx').onchange = e => { S.settings.exerciseBack = e.target.checked; save(); };
   $('#pExport').onclick = exportJSON; $('#pCsv').onclick = exportCSV;
   $('#pImport').onchange = e => importJSON(e.target.files[0]);
   $('#pWipe').onclick = e => { const b = e.currentTarget; if (b.dataset.sure) { try { localStorage.removeItem(KEY); indexedDB.deleteDatabase('imyang'); } catch {} location.hash = ''; location.reload(); } else { b.dataset.sure = 1; b.querySelector('span').textContent = 'แตะอีกครั้งเพื่อยืนยัน (ลบถาวร กู้คืนไม่ได้)'; } };
+}
+function openShare() {
+  const url = location.href.split('#')[0];
+  const sh = sheet('ชวนเพื่อนใช้', `<p class="sm">ส่งลิงก์นี้ให้เพื่อน แต่ละคนใช้ Gemini API key ของตัวเอง (ฟรี) และข้อมูลแยกอยู่ในเครื่องของแต่ละคน</p>
+    <div class="keybox"><input readonly value="${esc(url)}" id="shUrl"><button class="btn pri" id="shCopy">คัดลอก</button></div>
+    <p class="mute xs" style="margin-top:10px">บนมือถือ: เปิดลิงก์แล้วเลือก "เพิ่มไปยังหน้าจอโฮม" จะใช้เหมือนแอป</p>`);
+  $('#shCopy').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('คัดลอกลิงก์แล้ว'); } catch { $('#shUrl').select(); toast('กดค้างที่ลิงก์แล้วเลือกคัดลอก'); } };
+}
+async function testKeyUI(key, out) {
+  if (!key) { out.innerHTML = '<div class="note">วาง API key ก่อน</div>'; return false; }
+  out.innerHTML = '<div class="skel"></div>';
+  try {
+    const r = await window.ImyangAI.testKey(key);
+    out.innerHTML = r.ok ? `<div class="note ok">✓ key ใช้ได้${r.models?.length ? ` · มีโมเดล ${esc(r.models.slice(0, 3).join(', '))}` : ''}</div>` : `<div class="note">${esc(aiErrorText({ code: r.code }))}</div>`;
+    return r.ok;
+  } catch { out.innerHTML = '<div class="note">ตรวจไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่</div>'; return false; }
 }
 function openCustom() {
   const pl = plan(), o = S.override || {};
@@ -757,19 +845,29 @@ function openCustom() {
   $('#cReset').onclick = () => { S.override = S.override?.tdee ? { tdee: S.override.tdee } : null; save(); sh.close(); rerender(); };
 }
 function openAISettings() {
-  const sh = sheet('ตั้งค่า AI', `<p class="sm">ใส่ URL ของ Cloudflare Worker ที่เชื่อมกับ Gemini (ดูวิธีทำใน README)${window.IMYANG_CONFIG?.WORKER_URL ? ' — เว้นว่างเพื่อใช้ค่าเริ่มต้นของแอป' : ''}</p>
-    <label class="f">Worker URL<input id="aiU" type="url" inputmode="url" placeholder="https://imyang-ai.xxx.workers.dev" value="${esc(S.settings.workerUrl)}"></label>
-    <div class="row" style="margin-top:12px"><button class="btn line" id="aiT">ทดสอบ</button><button class="btn pri" id="aiS" style="flex:1">บันทึก</button></div><div id="aiR" style="margin-top:12px"></div>`);
-  $('#aiT').onclick = async () => {
-    const u = ($('#aiU').value.trim() || window.IMYANG_CONFIG?.WORKER_URL || '').replace(/\/+$/, '');
-    if (!u) return; $('#aiR').innerHTML = '<div class="skel"></div>';
-    try { const j = await (await fetch(u)).json(); $('#aiR').innerHTML = j.ok ? `<div class="note info">✓ เชื่อมต่อได้ · โมเดล ${esc((j.models || []).join(', '))}</div>` : '<div class="note">เชื่อมต่อได้แต่ตอบผิดรูปแบบ</div>'; }
-    catch { $('#aiR').innerHTML = '<div class="note">เชื่อมต่อไม่ได้ ตรวจ URL และ ALLOWED_ORIGINS</div>'; }
+  const st = S.settings;
+  const sh = sheet('AI ของฉัน', `<p class="sm" style="margin-top:0">ใช้ Google Gemini ด้วย API key ของคุณเอง ฟรี · key เก็บในเครื่องนี้เท่านั้น ไม่ถูกส่งไปที่อื่นนอกจาก Google และไม่อยู่ในไฟล์สำรอง</p>
+    <ol class="steps-list"><li>เปิด <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a></li><li>กด <b>Create API key</b> แล้วคัดลอก</li><li>วางในช่องนี้ แล้วกดทดสอบ</li></ol>
+    <label class="f" style="margin-top:14px">Gemini API key<div class="keybox"><input id="kIn" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…" value="${esc(st.apiKey)}"><button class="btn line" type="button" id="kShow" aria-label="แสดง/ซ่อน key">👁</button></div></label>
+    <label class="f" style="margin-top:12px">โมเดล<select id="kModel"><option value="auto">อัตโนมัติ (แนะนำ)</option>${window.ImyangAI.MODELS.map(m => `<option value="${m}" ${st.model === m ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
+    <div class="row" style="margin-top:14px"><button class="btn line" id="kTest">ทดสอบ</button><button class="btn pri" id="kSave" style="flex:1">บันทึก</button></div>
+    <div id="kR" style="margin-top:12px"></div>
+    ${st.apiKey ? `<button class="btn ghost full" id="kDel" style="color:var(--warn);margin-top:4px">${icon('trash')} ลบ key ออกจากเครื่องนี้</button>` : ''}
+    <details style="margin-top:12px"><summary class="mute sm" style="cursor:pointer">ขั้นสูง: ใช้ Cloudflare Worker แทน</summary>
+      <p class="mute xs">ถ้าไม่ได้ใส่ key แอปจะใช้ Worker URL นี้แทน (สำหรับเจ้าของที่ตั้งเซิร์ฟเวอร์เอง)</p>
+      <input id="wIn2" type="url" placeholder="https://xxx.workers.dev" value="${esc(st.workerUrl)}"></details>`);
+  $('#kShow').onclick = () => { const i = $('#kIn'); i.type = i.type === 'password' ? 'text' : 'password'; };
+  $('#kTest').onclick = () => testKeyUI($('#kIn').value.trim(), $('#kR'));
+  $('#kSave').onclick = () => {
+    const k = $('#kIn').value.trim(), w = $('#wIn2').value.trim();
+    if (k && !/^[\w-]{20,}$/.test(k)) { $('#kR').innerHTML = '<div class="note">รูปแบบ key ไม่ถูกต้อง (ควรขึ้นต้นด้วย AIza…)</div>'; return; }
+    if (w && !/^https:\/\//.test(w)) { $('#kR').innerHTML = '<div class="note">Worker URL ต้องขึ้นต้นด้วย https://</div>'; return; }
+    st.apiKey = k; st.model = $('#kModel').value; st.workerUrl = w; save(); sh.close(); rerender(); toast(k ? 'บันทึก key แล้ว พร้อมใช้ AI' : 'บันทึกแล้ว');
   };
-  $('#aiS').onclick = () => { const v = $('#aiU').value.trim(); if (v && !/^https:\/\//.test(v)) { toast('URL ต้องขึ้นต้นด้วย https://'); return; } S.settings.workerUrl = v; save(); sh.close(); rerender(); toast('บันทึกแล้ว'); };
+  $('#kDel')?.addEventListener('click', e => { if (e.currentTarget.dataset.sure) { st.apiKey = ''; save(); sh.close(); rerender(); toast('ลบ key แล้ว'); } else { e.currentTarget.dataset.sure = 1; e.currentTarget.textContent = 'แตะอีกครั้งเพื่อยืนยัน'; } });
 }
 function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
-async function exportJSON() { const photos = await IDB.all(); download(`imyang-backup-${TODAY()}.json`, JSON.stringify({ app: 'imyang', v: 2, data: S, photos }), 'application/json'); toast('ดาวน์โหลดไฟล์สำรองแล้ว'); }
+async function exportJSON() { const photos = await IDB.all(); download(`imyang-backup-${TODAY()}.json`, JSON.stringify({ app: 'imyang', v: 2, data: { ...S, settings: { ...S.settings, apiKey: '' } }, photos }), 'application/json'); toast('ดาวน์โหลดไฟล์สำรองแล้ว'); }
 function exportCSV() {
   const rows = [['วันที่', 'เวลา', 'มื้อ', 'เมนู', 'รายการ', 'กรัม', 'kcal', 'โปรตีน_ก', 'คาร์บ_ก', 'ไขมัน_ก', 'ใยอาหาร_ก', 'น้ำตาล_ก', 'โซเดียม_มก', 'ที่มา']];
   for (const d of Object.keys(S.log).sort()) for (const e of S.log[d]) rows.push([d, new Date(e.t).toTimeString().slice(0, 5), MEALS[e.meal], e.gname || e.name, e.name, e.grams, e.kcal, e.p, e.c, e.f, e.fib, e.sug, e.na, e.src]);
@@ -780,13 +878,14 @@ async function importJSON(file) {
   try {
     const j = JSON.parse(await file.text());
     if (j.app !== 'imyang' || !j.data?.profile) throw 0;
-    S = Object.assign(structuredClone(DEF), j.data); S.settings = Object.assign({}, DEF.settings, S.settings);
+    const key = S.settings.apiKey; S = Object.assign(structuredClone(DEF), j.data); S.settings = Object.assign({}, DEF.settings, S.settings); if (!S.settings.apiKey) S.settings.apiKey = key; applyTheme();
     for (const [k, v] of Object.entries(j.photos || {})) if (typeof v === 'string' && v.startsWith('data:image/')) await IDB.put(k, v);
     save(); toast('กู้คืนข้อมูลแล้ว'); location.hash = '#home'; route();
   } catch { toast('ไฟล์นี้ไม่ใช่ไฟล์สำรองของอิ่มยัง?'); }
 }
 
 // ================= start =================
+applyTheme();
 route();
 // ข้ามวันขณะเปิดแอปค้างไว้
 let lastDay = TODAY();
