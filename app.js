@@ -29,7 +29,7 @@ function toast(msg, ms = 2200) {
 
 // ================= storage =================
 const KEY = 'imyang.v2';
-const DEF = { profile: null, override: null, log: {}, water: {}, ex: {}, weights: [], favs: [], mine: [], settings: { workerUrl: '', exerciseBack: true, apiKey: '', model: 'auto', mode: 'system', accent: '#7c3aed' } };
+const DEF = { profile: null, override: null, log: {}, water: {}, wlog: {}, ex: {}, weights: [], favs: [], mine: [], settings: { workerUrl: '', exerciseBack: true, apiKey: '', model: 'auto', mode: 'system', accent: '#7c3aed' } };
 let S;
 try { S = Object.assign(structuredClone(DEF), JSON.parse(localStorage.getItem(KEY)) || {}); } catch { S = structuredClone(DEF); }
 S.settings = Object.assign({}, DEF.settings, S.settings);
@@ -214,16 +214,18 @@ function itemsFromAI(j) {
 
 // ================= router =================
 let viewDate = TODAY();
-function route() {
-  if (!S.profile) { $('#tabbar').hidden = true; renderOnboarding(); return; }
+function route(keep) {
+  if (keep !== true) $('#view').classList.remove('still');
+  if (!S.profile) { $('#tabbar').hidden = true; renderWaterFab(); renderOnboarding(); return; }
   $('#tabbar').hidden = false;
   const v = location.hash.slice(1) || 'home';
   $$('#tabbar a').forEach(a => a.getAttribute('href') === '#' + v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   ({ home: renderHome, progress: renderProgress, foods: renderFoods, profile: renderProfile }[v] || renderHome)();
-  window.scrollTo(0, 0);
+  renderWaterFab();
+  if (keep !== true) window.scrollTo(0, 0);
 }
 addEventListener('hashchange', route);
-const rerender = () => { const y = scrollY; route(); window.scrollTo(0, y); };
+const rerender = () => { const y = scrollY; $('#view').classList.add('still'); route(true); window.scrollTo(0, y); };
 
 // ================= onboarding =================
 let OB = null;
@@ -314,6 +316,58 @@ function logWeight(kg, d = TODAY()) {
   S.weights = S.weights.filter(w => w.d !== d); S.weights.push({ d, kg: r1(kg) }); S.weights.sort((a, b) => a.d < b.d ? -1 : 1); save();
 }
 
+// ================= water =================
+const wlog = d => { S.wlog ||= {}; if (!S.wlog[d] && S.water?.[d]) S.wlog[d] = [{ id: uid(), t: fromKey(d).getTime() + 12 * 36e5, ml: S.water[d] }]; return S.wlog[d] || []; };
+const waterOf = d => wlog(d).reduce((a, x) => a + x.ml, 0);
+function dropSVG(level, id) {
+  const y = 116 - clamp(level, 0, 1) * 110;
+  return `<svg viewBox="0 0 100 120" class="drop-svg" aria-hidden="true"><defs><clipPath id="${id}"><path d="M50 4C50 4 12 50 12 78a38 38 0 0 0 76 0C88 50 50 4 50 4z"/></clipPath></defs>
+    <path d="M50 4C50 4 12 50 12 78a38 38 0 0 0 76 0C88 50 50 4 50 4z" class="drop-bg"/>
+    <g clip-path="url(#${id})"><g class="lvl" style="transform:translateY(${y}px)">
+      <path class="wave w2" d="M0 4Q12.5 -4 25 4T50 4T75 4T100 4T125 4T150 4T175 4T200 4V140H0Z"/>
+      <path class="wave w1" d="M0 4Q12.5 -3 25 4T50 4T75 4T100 4T125 4T150 4T175 4T200 4V140H0Z"/></g></g>
+    <path d="M50 4C50 4 12 50 12 78a38 38 0 0 0 76 0C88 50 50 4 50 4z" class="drop-line"/>
+    <path d="M30 70c0-8 5-17 10-24" class="drop-shine"/></svg>`;
+}
+function renderWaterFab() {
+  let fab = $('#waterFab');
+  const show = !!S.profile && !$('#tabbar').hidden;
+  if (!fab) { fab = document.createElement('button'); fab.id = 'waterFab'; fab.className = 'water-fab'; fab.type = 'button'; document.body.appendChild(fab); fab.onclick = openWater; }
+  fab.hidden = !show; if (!show) return;
+  const d = TODAY(), w = waterOf(d), goal = plan().water;
+  fab.setAttribute('aria-label', `ดื่มน้ำ ${fmt(w)} จาก ${fmt(goal)} มล.`);
+  fab.innerHTML = dropSVG(w / goal, 'dfab') + `<span class="water-pct">${Math.min(100, Math.round(w / goal * 100))}%</span>`;
+}
+function openWater() {
+  const d = TODAY(), goal = plan().water;
+  $('#waterPop')?.remove();
+  const pop = document.createElement('div'); pop.id = 'waterPop'; pop.className = 'water-pop-bg';
+  const draw = (anim) => {
+    const w = waterOf(d), list = wlog(d).slice().sort((a, b) => b.t - a.t);
+    pop.innerHTML = `<div class="water-pop" role="dialog" aria-modal="true" aria-label="ดื่มน้ำ">
+      <div class="row sp"><h2 style="font-size:19px">ดื่มน้ำวันนี้</h2><button class="icon-btn" id="wpClose" aria-label="ปิด">${icon('close')}</button></div>
+      <div class="water-big ${anim ? 'splash' : ''}">${dropSVG(w / goal, 'dpop')}<div class="water-num"><span class="num" data-tick="${w}" data-key="water">${fmt(w)}</span><small>/ ${fmt(goal)} มล.</small></div></div>
+      <div class="mute sm" style="text-align:center;margin-top:-4px">${w >= goal ? '🎉 ครบเป้าแล้ว เก่งมาก!' : `อีก ${fmt(goal - w)} มล. (ราว ${Math.ceil((goal - w) / 250)} แก้ว)`}</div>
+      <div class="water-add">${[[150, 'แก้วเล็ก'], [250, '1 แก้ว'], [500, 'ขวด'], [750, 'ขวดใหญ่']].map(([ml, l]) => `<button class="btn line" data-ml="${ml}"><b>+${ml}</b><span class="xs mute">${l}</span></button>`).join('')}</div>
+      <form class="row" id="wpF" style="margin-top:8px"><input id="wpIn" type="number" inputmode="numeric" min="10" max="3000" placeholder="ใส่เอง (มล.)"><button class="btn pri">เพิ่ม</button></form>
+      ${list.length ? `<div class="water-log">${list.slice(0, 12).map(x => `<div class="row sp"><span class="sm">${new Date(x.t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} · <b>${fmt(x.ml)} มล.</b></span><button class="icon-btn" data-wdel="${x.id}" aria-label="ลบ">${icon('trash')}</button></div>`).join('')}</div>` : ''}
+    </div>`;
+    ticks(pop);
+    $('#wpClose', pop).onclick = close;
+    $$('[data-ml]', pop).forEach(b => b.onclick = () => add(+b.dataset.ml));
+    $('#wpF', pop).onsubmit = e => { e.preventDefault(); const v = +$('#wpIn', pop).value; if (v >= 10 && v <= 3000) add(v); };
+    $$('[data-wdel]', pop).forEach(b => b.onclick = () => { S.wlog[d] = wlog(d).filter(x => x.id !== b.dataset.wdel); S.water[d] = waterOf(d); save(); draw(); renderWaterFab(); });
+  };
+  const add = ml => {
+    wlog(d); (S.wlog[d] ||= []).push({ id: uid(), t: Date.now(), ml }); S.water[d] = waterOf(d); save();
+    draw(true); renderWaterFab(); const f = $('#waterFab'); f.classList.remove('bump'); void f.offsetWidth; f.classList.add('bump');
+    if (navigator.vibrate) navigator.vibrate(20);
+  };
+  const close = () => { pop.classList.add('out'); setTimeout(() => pop.remove(), 180); };
+  pop.addEventListener('click', e => { if (e.target === pop) close(); });
+  document.body.appendChild(pop); draw();
+}
+
 // ================= home =================
 const thumbCache = {};
 async function fillThumbs(root) {
@@ -331,7 +385,6 @@ function ringSVG(frac, over, size = 220, sw = 18) {
 function renderHome() {
   const k = viewDate, pl = plan(), tot = dayTotals(k), ex = burned(k), budget = pl.kcal + (S.settings.exerciseBack ? ex : 0);
   const left = budget - tot.kcal, st = streak(), entries = S.log[k] || [];
-  const w = S.water[k] || 0, glasses = Math.max(8, Math.ceil(pl.water / 250));
   const macro = (l, v, t, col) => `<div class="mac"><div class="lbl"><i style="background:${col}"></i><span>${l}</span></div><div class="val">${fmt(v)}<small> / ${t} ก.</small></div><div class="bar"><i style="width:${clamp(v / t * 100, 0, 100)}%;background:${v > t * 1.15 ? 'var(--warn)' : col}"></i></div></div>`;
   const groups = {};
   for (const e of entries) ((groups[e.meal] ||= {})[e.gid] ||= []).push(e);
@@ -347,13 +400,12 @@ function renderHome() {
     <div class="macros">${macro('โปรตีน', tot.p, pl.p, 'var(--pro)')}${macro('คาร์บ', tot.c, pl.c, 'var(--carb)')}${macro('ไขมัน', tot.f, pl.f, 'var(--fat)')}</div>
     <div class="micro"><span>ใยอาหาร ${fmt(tot.fib)}/${pl.fib} ก.</span><span class="${tot.sug > pl.sug ? 'hi' : ''}">น้ำตาล ${fmt(tot.sug)}/${pl.sug} ก.</span><span class="${tot.na > pl.na ? 'hi' : ''}">โซเดียม ${fmt(tot.na)}/${fmt(pl.na)} มก.</span></div>
   </section>
-  <section class="card" style="margin-top:14px"><div class="row sp"><h3 style="font-size:17px">${icon('drop')} น้ำ</h3><span class="mute sm">${fmt(w)} / ${fmt(pl.water)} มล.</span></div>
-    <div class="water" style="margin-top:8px"><div class="glasses">${Array.from({ length: glasses }, (_, i) => `<button class="glass" data-g="${i}" aria-label="ดื่ม ${i + 1} แก้ว"><svg viewBox="0 0 28 36"><path d="M3 3h22l-3 30H6z" fill="${i < w / 250 ? 'currentColor' : 'none'}" fill-opacity=".85" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>`).join('')}</div>
-    <button class="icon-btn" id="wMinus" aria-label="ลดน้ำ 1 แก้ว">${icon('minus')}</button><button class="icon-btn" id="wPlus" aria-label="เพิ่มน้ำ 1 แก้ว">${icon('plus')}</button></div></section>
   ${MEAL_ORDER.map(m => { const gs = groups[m] || {}, list = Object.values(gs), mk = list.flat().reduce((a, e) => a + e.kcal, 0);
-    return `<section class="card meal" style="margin-top:14px"><div class="row sp"><div><h3>${MEALS[m]}</h3>${mk ? `<div class="mute sm">${fmt(mk)} kcal</div>` : ''}</div><button class="icon-btn add" data-add="${m}" aria-label="เพิ่ม${MEALS[m]}">${icon('plus')}</button></div>
-    ${list.length ? list.map(g => { const t = sumNut(g), nm = g[0].gname || g.map(e => e.name).join(' + ');
-      return `<button class="entry" data-gid="${g[0].gid}"><span class="thumb" ${g[0].photo ? `data-photo="${g[0].gid}"` : ''}>${icon(g[0].src === 'ai' ? 'sparkle' : g[0].src === 'barcode' ? 'barcode' : 'bolt')}</span><span class="nm"><b>${esc(nm)}</b><span class="mute xs">${g.length > 1 ? g.length + ' รายการ · ' : ''}P ${fmt(t.p)} · C ${fmt(t.c)} · F ${fmt(t.f)}</span></span><span class="k">${fmt(t.kcal)}</span></button>`; }).join('')
+    const del = DELMODE === m && list.length;
+    return `<section class="card meal ${del ? 'deleting' : ''}" style="margin-top:14px"><div class="row sp"><div><h3>${MEALS[m]}</h3>${mk ? `<div class="mute sm">${fmt(mk)} kcal</div>` : ''}</div>
+      <div class="row" style="gap:2px">${list.length ? `<button class="icon-btn del-toggle ${del ? 'on' : ''}" data-delm="${m}" aria-pressed="${!!del}" aria-label="${del ? 'เสร็จ' : 'ลบรายการใน' + MEALS[m]}">${del ? icon('check') : icon('trash')}</button>` : ''}<button class="icon-btn add" data-add="${m}" aria-label="เพิ่ม${MEALS[m]}">${icon('plus')}</button></div></div>
+    ${list.length ? list.map(g => { const t = sumNut(g), nm = g[0].gname || g.map(e => e.name).join(' + '), note = g.find(e => e.note)?.note;
+      return `<div class="entry-row"><button class="entry" data-gid="${g[0].gid}"><span class="thumb" ${g[0].photo ? `data-photo="${g[0].gid}"` : ''}>${icon(g[0].src === 'ai' ? 'sparkle' : g[0].src === 'barcode' ? 'barcode' : 'bolt')}</span><span class="nm"><b>${esc(nm)}</b><span class="mute xs">${g.length > 1 ? g.length + ' รายการ · ' : ''}P ${fmt(t.p)} · C ${fmt(t.c)} · F ${fmt(t.f)}</span>${note ? `<span class="note-line">💬 ${esc(note)}</span>` : ''}</span><span class="k">${fmt(t.kcal)}</span></button>${del ? `<button class="icon-btn entry-del" data-delg="${g[0].gid}" aria-label="ลบ ${esc(nm)}">${icon('trash')}</button>` : ''}</div>`; }).join('')
       : `<div class="empty-meal">ยังไม่มีรายการ</div>`}</section>`; }).join('')}
   <section class="card" style="margin-top:14px"><div class="row sp"><h3 style="font-size:17px">${icon('run')} ออกกำลังกาย</h3><button class="icon-btn add" id="exAdd" aria-label="เพิ่มการออกกำลังกาย" style="color:var(--brand)">${icon('plus')}</button></div>
     ${(S.ex[k] || []).map(x => `<div class="row sp" style="padding:8px 0;border-top:1px solid var(--line)"><span>${esc(x.name)} <span class="mute sm">${x.min} นาที</span></span><span class="row"><b class="num">+${fmt(x.kcal)}</b><button class="icon-btn" data-exdel="${x.id}" aria-label="ลบ">${icon('trash')}</button></span></div>`).join('') || '<div class="empty-meal">ยังไม่มี</div>'}
@@ -361,14 +413,29 @@ function renderHome() {
   ticks($('#view'));
   $('#dPrev').onclick = () => { viewDate = addDays(viewDate, -1); rerender(); };
   $('#dNext').onclick = () => { if (viewDate < TODAY()) { viewDate = addDays(viewDate, 1); rerender(); } };
-  const setW = ml => { S.water[k] = clamp(ml, 0, 8000); save(); rerender(); };
-  $$('.glass').forEach(b => b.onclick = () => { const i = +b.dataset.g; setW((i + 1) * 250 === w ? i * 250 : (i + 1) * 250); });
-  $('#wPlus').onclick = () => setW(w + 250); $('#wMinus').onclick = () => setW(w - 250);
-  $$('[data-add]').forEach(b => b.onclick = () => openAdd({ meal: b.dataset.add }));
-  $$('[data-gid]').forEach(b => b.onclick = () => openEditGroup(k, b.dataset.gid));
+  $$('[data-add]').forEach(b => b.onclick = () => { DELMODE = null; openAdd({ meal: b.dataset.add }); });
+  $$('[data-delm]').forEach(b => b.onclick = () => { DELMODE = DELMODE === b.dataset.delm ? null : b.dataset.delm; rerender(); });
+  $$('[data-delg]').forEach(b => b.onclick = e => { e.stopPropagation(); removeGroupUndo(k, b.dataset.delg); });
+  $$('[data-gid]').forEach(b => b.onclick = () => { if (DELMODE) return; openEditGroup(k, b.dataset.gid); });
   $('#exAdd').onclick = openExercise;
   $$('[data-exdel]').forEach(b => b.onclick = () => { S.ex[k] = S.ex[k].filter(x => x.id !== b.dataset.exdel); save(); rerender(); });
   fillThumbs($('#view'));
+}
+let DELMODE = null;
+function removeGroupUndo(d, gid) {
+  const gone = (S.log[d] || []).filter(e => e.gid === gid); if (!gone.length) return;
+  S.log[d] = S.log[d].filter(e => e.gid !== gid); save();
+  if (!S.log[d].some(e => e.meal === DELMODE)) DELMODE = null;
+  rerender();
+  let undone = false;
+  toastAction(`ลบ "${gone[0].gname || gone[0].name}" แล้ว`, 'เลิกทำ', () => { undone = true; S.log[d] = (S.log[d] || []).concat(gone); save(); rerender(); });
+  setTimeout(() => { if (!undone) { IDB.del(gid); IDB.del(gid + ':big'); } }, 7000);
+}
+function toastAction(msg, label, fn, ms = 6000) {
+  const el = document.createElement('div'); el.className = 'toast toast-act';
+  el.innerHTML = `<span>${esc(msg)}</span><button type="button">${esc(label)}</button>`;
+  el.querySelector('button').onclick = () => { fn(); el.remove(); };
+  $('#toastRoot').replaceChildren(el); setTimeout(() => el.remove(), ms);
 }
 function greet() { const h = new Date().getHours(); return h < 11 ? 'อรุณสวัสดิ์' : h < 17 ? 'สวัสดีตอนบ่าย' : 'สวัสดีตอนเย็น'; }
 
@@ -579,7 +646,10 @@ function renderReview() {
       ${it.basis ? `<div class="basis">${esc(it.basis)}</div>` : ''}</div>`; }).join('') || '<p class="mute">ไม่มีรายการ</p>'}</section>
   <button class="btn line full" id="rvAdd" style="margin-top:10px">${icon('plus')} เพิ่มรายการในมื้อนี้</button>
   ${RV.assumptions?.length || RV.tip ? `<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">AI คิดจากอะไร</summary><ul class="sm" style="padding-left:18px">${RV.assumptions.map(a => `<li>${esc(a)}</li>`).join('')}</ul>${RV.tip ? `<p class="sm" style="margin:6px 0 0">💡 ${esc(RV.tip)}</p>` : ''}</details>` : ''}
-  ${RV.src === 'ai' && (RV.big || RV.text) ? `<details class="card" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">ไม่ตรง? บอก AI แล้ววิเคราะห์ใหม่</summary><div class="row" style="margin-top:10px"><input id="rvHint" placeholder="เช่น นี่คือข้าวผัดปู, ข้าวแค่ 1 ทัพพี"><button class="btn pri" id="rvRe">ใหม่</button></div></details>` : ''}
+  <section class="card comment-card" style="margin-top:12px"><label class="f" for="rvNote">💬 คอมเมนต์ / สิ่งที่ไม่ตรง</label>
+    <textarea id="rvNote" maxlength="300" placeholder="เช่น ข้าวแค่ครึ่งจาน, ไม่กินหนัง, ชาเย็นหวานน้อย, จริงๆ เป็นข้าวผัดปู">${esc(RV.note || '')}</textarea>
+    <div class="row" style="margin-top:10px;gap:8px">${aiReady() ? `<button class="btn shine" id="rvRe" style="flex:1">${icon('sparkle')} ให้ AI คำนวณใหม่</button>` : `<span class="mute xs" style="flex:1">ใส่ AI ก่อนจึงจะคำนวณใหม่จากคอมเมนต์ได้ — คอมเมนต์ยังบันทึกไว้ได้</span>`}</div>
+    ${RV.recalcInfo ? `<div class="note ok" style="margin-top:10px">${esc(RV.recalcInfo)}</div>` : ''}</section>
   <div style="margin-top:16px"><div class="mute sm" style="margin-bottom:6px">มื้อ · ${esc(thDate(RV.date))}</div><div class="seg">${MEAL_ORDER.map(m => `<button data-meal="${m}" aria-pressed="${RV.meal === m}">${MEALS[m].replace('มื้อ', '')}</button>`).join('')}</div></div>
   <div class="sticky-save"><button class="btn shine full" id="rvSave" ${RV.items.length ? '' : 'disabled'}>${icon('check')} ${RV.gid ? 'บันทึกการแก้ไข' : 'บันทึก'} · ${fmt(t.kcal)} kcal</button>
     ${RV.gid ? `<button class="btn ghost full" id="rvDel" style="color:var(--warn);margin-top:6px">${icon('trash')} ลบมื้อนี้</button>` : ''}</div>`;
@@ -592,13 +662,20 @@ function renderReview() {
   $$('[data-por]', b).forEach(x => x.onclick = () => { const k = +x.dataset.por; RV.items.forEach(it => it.g = Math.max(1, Math.round((RV.full?.[RV.items.indexOf(it)] ?? it.g0) * k))); upd(); });
   $$('[data-meal]', b).forEach(x => x.onclick = () => { RV.meal = x.dataset.meal; $$('[data-meal]', b).forEach(y => y.setAttribute('aria-pressed', y === x)); });
   $('#rvAdd').onclick = () => pickExtra();
+  $('#rvNote').oninput = e => RV.note = e.target.value;
   $('#rvRe')?.addEventListener('click', async () => {
-    const hint = $('#rvHint').value.trim(); if (!hint) return;
-    const btn = $('#rvRe'); btn.disabled = true; btn.textContent = '…';
+    const note = $('#rvNote').value.trim(); RV.note = note;
+    if (!note) { $('#rvNote').focus(); toast('พิมพ์คอมเมนต์ก่อน ว่าอะไรไม่ตรง'); return; }
+    const btn = $('#rvRe'); btn.disabled = true; btn.innerHTML = 'กำลังคำนวณใหม่…';
+    const before = Math.round(sumNut(RV.items.map(itemNut)).kcal);
+    const current = RV.items.map(it => `${it.name} ${Math.round(it.g)} g`).join(', ');
+    const hint = `Current estimate: ${current}. User correction (apply it, keep items they did not mention): ${note}`;
     try {
-      const j = await analyze(RV.big ? { image: RV.big.split(',')[1], hint } : { text: RV.text + ' — ' + hint });
-      Object.assign(RV, { title: j.dish, items: itemsFromAI(j), assumptions: j.assumptions, tip: j.tip }); upd();
-    } catch (e) { toast(aiErrorText(e)); btn.disabled = false; btn.textContent = 'ใหม่'; }
+      const j = await analyze(RV.big ? { image: RV.big.split(',')[1], hint } : { text: (RV.text ? RV.text + '. ' : '') + current, hint: note });
+      if (!j.items?.length) throw Object.assign(new Error('empty'), { code: 'empty' });
+      const after = j.items.reduce((a, i) => a + i.kcal, 0);
+      Object.assign(RV, { title: j.dish || RV.title, items: itemsFromAI(j), assumptions: j.assumptions, tip: j.tip, src: 'ai', recalcInfo: `คำนวณใหม่แล้ว: ${fmt(before)} → ${fmt(after)} kcal` }); upd();
+    } catch (e) { toast(aiErrorText(e)); btn.disabled = false; btn.innerHTML = `${icon('sparkle')} ให้ AI คำนวณใหม่`; }
   });
   $('#rvSave').onclick = saveReview;
   $('#rvDel')?.addEventListener('click', () => { if ($('#rvDel').dataset.sure) { deleteGroup(RV.date, RV.gid); ADD.sh.close(); rerender(); toast('ลบแล้ว'); } else { $('#rvDel').dataset.sure = 1; $('#rvDel').textContent = 'แตะอีกครั้งเพื่อยืนยันการลบ'; } });
@@ -622,9 +699,10 @@ async function saveReview() {
   RV.items.forEach((it, i) => {
     const n = itemNut(it);
     S.log[d].push({ id: uid(), gid, gname: RV.items.length > 1 ? title : '', t: t0 + i, meal: RV.meal, name: i === 0 && RV.items.length === 1 ? title : it.name, serving: it.sub, grams: Math.round(it.g), g0: it.g0, base: it.base,
-      kcal: Math.round(n.kcal), p: r1(n.p), c: r1(n.c), f: r1(n.f), fib: r1(n.fib), sug: r1(n.sug), na: Math.round(n.na), src: it.src || RV.src, conf: it.conf, basis: it.basis, photo: !!RV.photo || !!old[0]?.photo });
+      kcal: Math.round(n.kcal), p: r1(n.p), c: r1(n.c), f: r1(n.f), fib: r1(n.fib), sug: r1(n.sug), na: Math.round(n.na), src: it.src || RV.src, conf: it.conf, basis: it.basis, note: (RV.note || '').trim(), photo: !!RV.photo || !!old[0]?.photo });
   });
   if (RV.photo && !RV.gid) { await IDB.put(gid, RV.photo); thumbCache[gid] = RV.photo; }
+  if (RV.big && !RV.gid) await IDB.put(gid + ':big', toSmaller(RV.big));
   save(); ADD.sh.close(); RV = null;
   if (location.hash !== '#home' && location.hash !== '') location.hash = '#home'; else rerender();
   toast('บันทึกแล้ว');
@@ -635,11 +713,12 @@ function openEditGroup(d, gid) {
   const items = es.map(e => ({ name: e.name, sub: e.serving || '', g0: e.g0 || e.grams || 100, g: e.grams || e.g0 || 100, src: e.src, conf: e.conf ?? null, basis: e.basis || '',
     base: e.base || { kcal: e.kcal, p: e.p, c: e.c, f: e.f, fib: e.fib, sug: e.sug, na: e.na } }));
   if (!items.some(i => i.base && i.g0)) items.forEach(i => { i.g0 = i.g = i.g || 100; });
-  RV = { gid, date: d, meal: es[0].meal, title: es[0].gname || es[0].name, items, assumptions: [], tip: '', photo: null, hadPhoto: !!es[0].photo };
+  RV = { gid, date: d, meal: es[0].meal, title: es[0].gname || es[0].name, items, assumptions: [], tip: '', photo: null, hadPhoto: !!es[0].photo, note: es.find(e => e.note)?.note || '' };
   renderReview();
-  if (es[0].photo) IDB.get(gid).then(p => { if (p && RV?.gid === gid) { RV.photo = p; renderReview(); } });
+  if (es[0].photo) Promise.all([IDB.get(gid), IDB.get(gid + ':big')]).then(([p, big]) => { if (RV?.gid === gid && (p || big)) { RV.photo = p; if (big) RV.big = big; const n = $('#rvNote')?.value; if (n != null) RV.note = n; renderReview(); } });
 }
-function deleteGroup(d, gid) { S.log[d] = (S.log[d] || []).filter(e => e.gid !== gid); IDB.del(gid); save(); }
+function deleteGroup(d, gid) { S.log[d] = (S.log[d] || []).filter(e => e.gid !== gid); IDB.del(gid); IDB.del(gid + ':big'); save(); }
+const toSmaller = u => u; // รูปที่ส่งให้ AI ถูกย่อไว้แล้ว (1024px)
 
 // ---------- exercise ----------
 const EXS = [['เดินเร็ว', 4.3], ['วิ่งเหยาะ (8 กม./ชม.)', 8.3], ['วิ่ง (10 กม./ชม.)', 9.8], ['ปั่นจักรยาน', 7.5], ['ว่ายน้ำ', 6], ['เวทเทรนนิ่ง', 5], ['ฟุตบอล', 7], ['แบดมินตัน', 5.5], ['บาสเกตบอล', 6.5], ['เต้น/แอโรบิก', 7.3], ['โยคะ', 2.5], ['ปีนบันได', 8]];
@@ -869,10 +948,10 @@ function openAISettings() {
   $('#kDel')?.addEventListener('click', e => { if (e.currentTarget.dataset.sure) { st.apiKey = ''; save(); sh.close(); rerender(); toast('ลบ key แล้ว'); } else { e.currentTarget.dataset.sure = 1; e.currentTarget.textContent = 'แตะอีกครั้งเพื่อยืนยัน'; } });
 }
 function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
-async function exportJSON() { const photos = await IDB.all(); download(`imyang-backup-${TODAY()}.json`, JSON.stringify({ app: 'imyang', v: 2, data: { ...S, settings: { ...S.settings, apiKey: '' } }, photos }), 'application/json'); toast('ดาวน์โหลดไฟล์สำรองแล้ว'); }
+async function exportJSON() { const photos = Object.fromEntries(Object.entries(await IDB.all()).filter(([k]) => !k.endsWith(':big'))); download(`imyang-backup-${TODAY()}.json`, JSON.stringify({ app: 'imyang', v: 2, data: { ...S, settings: { ...S.settings, apiKey: '' } }, photos }), 'application/json'); toast('ดาวน์โหลดไฟล์สำรองแล้ว'); }
 function exportCSV() {
-  const rows = [['วันที่', 'เวลา', 'มื้อ', 'เมนู', 'รายการ', 'กรัม', 'kcal', 'โปรตีน_ก', 'คาร์บ_ก', 'ไขมัน_ก', 'ใยอาหาร_ก', 'น้ำตาล_ก', 'โซเดียม_มก', 'ที่มา']];
-  for (const d of Object.keys(S.log).sort()) for (const e of S.log[d]) rows.push([d, new Date(e.t).toTimeString().slice(0, 5), MEALS[e.meal], e.gname || e.name, e.name, e.grams, e.kcal, e.p, e.c, e.f, e.fib, e.sug, e.na, e.src]);
+  const rows = [['วันที่', 'เวลา', 'มื้อ', 'เมนู', 'รายการ', 'กรัม', 'kcal', 'โปรตีน_ก', 'คาร์บ_ก', 'ไขมัน_ก', 'ใยอาหาร_ก', 'น้ำตาล_ก', 'โซเดียม_มก', 'ที่มา', 'คอมเมนต์']];
+  for (const d of Object.keys(S.log).sort()) for (const e of S.log[d]) rows.push([d, new Date(e.t).toTimeString().slice(0, 5), MEALS[e.meal], e.gname || e.name, e.name, e.grams, e.kcal, e.p, e.c, e.f, e.fib, e.sug, e.na, e.src, e.note || '']);
   download(`imyang-log-${TODAY()}.csv`, '﻿' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv');
 }
 async function importJSON(file) {

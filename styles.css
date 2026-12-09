@@ -5,7 +5,7 @@
 .dots::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 50% 40% at 50% 0%,color-mix(in oklab,var(--brand) 22%,transparent),transparent 70%)}
 
 /* ===== โครง ===== */
-.app{max-width:520px;margin:0 auto;min-height:100dvh;padding:calc(14px + var(--safe-t)) 16px calc(116px + var(--safe-b))}
+.app{max-width:520px;margin:0 auto;min-height:100dvh;padding:calc(14px + var(--safe-t)) 16px calc(170px + var(--safe-b))}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px;box-shadow:var(--shadow)}
 .stack>*+*{margin-top:14px}
 .mute{color:var(--mute)}.sm{font-size:14px}.xs{font-size:12.5px}
@@ -224,3 +224,58 @@ label.f{display:grid;gap:6px;font-weight:500;font-size:14px}
 .hero-ob h1{font-size:44px;line-height:1.05;letter-spacing:-.045em;margin-top:18px}
 .welcome-plate{width:min(56vw,200px);margin:28px auto 10px;display:block}
 a{color:var(--brand);text-underline-offset:3px}.btn,.list-btn,.tabbar a,.entry,.res{text-decoration:none}
+
+/* ===== ลบรายการในมื้อ ===== */
+.entry-row{display:flex;align-items:center;gap:4px;border-top:1px solid var(--line)}
+.entry-row .entry{border-top:0}
+.meal .row+.entry-row{border-top:0}
+.del-toggle{color:var(--mute)}
+.del-toggle.on{color:var(--bg);background:var(--ink)}
+.entry-del{color:var(--warn);background:color-mix(in oklab,var(--warn) 10%,transparent);animation:popIn .2s}
+.meal.deleting .entry{opacity:.75}
+.meal.deleting .entry-row{animation:jiggle .35s}
+@keyframes popIn{from{transform:scale(.6);opacity:0}}
+@keyframes jiggle{30%{transform:translateX(-2px)}60%{transform:translateX(2px)}}
+.note-line{display:block;font-size:12.5px;color:var(--brand);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.toast-act{display:flex;align-items:center;gap:14px;text-align:left}
+.toast-act button{border:0;background:none;color:var(--brand);font-weight:700;cursor:pointer;padding:4px 2px;filter:brightness(1.4)}
+.comment-card textarea{min-height:76px}
+
+/* ===== ปุ่มน้ำลอย (หยดน้ำ) ===== */
+.water-fab{position:fixed;z-index:21;left:max(16px,calc(50vw - 244px));bottom:calc(90px + var(--safe-b));width:60px;height:60px;border-radius:50%;padding:7px 9px 9px;border:1px solid var(--line);
+  background:color-mix(in srgb,var(--card) 82%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:var(--shadow-lg);cursor:pointer;display:grid;place-items:center;animation:floaty 3.5s ease-in-out infinite}
+.water-fab .drop-svg{width:100%;height:100%}
+.water-pct{position:absolute;bottom:-8px;left:50%;transform:translateX(-50%);font-size:10.5px;font-weight:700;background:var(--ink);color:var(--bg);padding:1px 6px;border-radius:99px;white-space:nowrap}
+.water-fab.bump{animation:bump .5s cubic-bezier(.3,1.6,.5,1)}
+.water-fab::after{content:"";position:absolute;inset:-1px;border-radius:50%;border:2px solid #38bdf8;opacity:0}
+.water-fab.bump::after{animation:ripple .7s ease-out}
+@keyframes floaty{50%{transform:translateY(-4px)}}
+@keyframes bump{40%{transform:scale(1.18)}}
+@keyframes ripple{from{opacity:.8;transform:scale(1)}to{opacity:0;transform:scale(1.7)}}
+.drop-bg{fill:color-mix(in oklab,#38bdf8 12%,transparent)}
+.drop-line{fill:none;stroke:#0ea5e9;stroke-width:4}
+.drop-shine{fill:none;stroke:rgb(255 255 255/.7);stroke-width:4;stroke-linecap:round}
+.lvl{transition:transform .9s cubic-bezier(.2,.8,.2,1)}
+.wave{animation:wave 2.4s linear infinite}
+.wave.w1{fill:#38bdf8}
+.wave.w2{fill:#0284c7;opacity:.55;animation-duration:3.6s;animation-direction:reverse}
+@keyframes wave{to{transform:translateX(-100px)}}
+
+/* ป้อปอัพน้ำ */
+.water-pop-bg{position:fixed;inset:0;z-index:45;background:rgb(0 0 0/.35);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);animation:fade .2s}
+.water-pop{position:absolute;left:max(12px,calc(50vw - 248px));bottom:calc(90px + var(--safe-b));width:min(360px,calc(100vw - 24px));max-height:calc(100dvh - 120px);overflow:auto;
+  background:var(--bg);border:1px solid var(--line);border-radius:24px;padding:14px 16px 16px;box-shadow:var(--shadow-lg);transform-origin:bottom left;animation:popUp .28s cubic-bezier(.2,.9,.3,1.2)}
+.water-pop-bg.out{animation:fade .18s reverse forwards}.water-pop-bg.out .water-pop{animation:popUp .18s reverse forwards}
+@keyframes popUp{from{transform:scale(.4) translate(-20px,40px);opacity:0}}
+.water-big{position:relative;width:150px;height:180px;margin:6px auto 8px}
+.water-big .drop-svg{width:100%;height:100%;filter:drop-shadow(0 10px 20px rgb(14 165 233/.3))}
+.water-big.splash .drop-svg{animation:bump .5s cubic-bezier(.3,1.6,.5,1)}
+.water-num{position:absolute;left:0;right:0;top:58%;text-align:center;color:#fff;text-shadow:0 1px 8px rgb(0 0 0/.35);line-height:1.1}
+.water-num .num{font-size:28px;font-weight:800;display:block}
+.water-num small{font-size:12px;font-weight:600}
+.water-add{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:12px}
+.water-add .btn{flex-direction:column;gap:0;padding:8px 4px;min-height:56px;font-size:15px}
+.water-log{margin-top:12px;border-top:1px solid var(--line);padding-top:4px;max-height:160px;overflow:auto}
+.water-log .row{padding:2px 0}
+
+#view.still .fade-in>*{animation:none}
