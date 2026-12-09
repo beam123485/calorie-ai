@@ -764,16 +764,36 @@ function addSearch(el) {
   if (matchMedia('(hover:hover)').matches) $('#sq').focus();
 }
 function addQuick(el) {
-  el.innerHTML = `<form id="qf" class="stack"><label class="f">ชื่ออาหาร<input id="qn" required maxlength="60" placeholder="เช่น ขนมที่ออฟฟิศ"></label>
-    <label class="f">แคลอรี่ (kcal)<input id="qk" type="number" inputmode="decimal" min="0" max="5000" required></label>
-    <div class="row" style="gap:8px"><label class="f" style="flex:1">โปรตีน ก.<input id="qp" type="number" inputmode="decimal" min="0"></label><label class="f" style="flex:1">คาร์บ ก.<input id="qc" type="number" inputmode="decimal" min="0"></label><label class="f" style="flex:1">ไขมัน ก.<input id="qfat" type="number" inputmode="decimal" min="0"></label></div>
+  let per = 'total', unit = 'ก.';
+  el.innerHTML = `<form id="qf" class="stack"><label class="f">ชื่ออาหาร<input id="qn" required maxlength="60" placeholder="เช่น โปรตีนเชค, ขนมที่ออฟฟิศ"></label>
+    <div class="row" style="gap:8px;align-items:flex-end"><label class="f" style="flex:1">ปริมาณที่กิน<input id="qg" type="number" step="any" inputmode="decimal" min="1" max="5000" placeholder="เช่น 250"></label>
+      <div class="seg" id="qu" style="flex:none;width:120px">${['ก.', 'มล.'].map(u => `<button type="button" data-u="${u}" aria-pressed="${u === unit}">${u}</button>`).join('')}</div></div>
+    <div><div class="eyebrow" style="margin-bottom:6px">ค่าที่กรอกด้านล่างเป็น</div><div class="seg" id="qper"><button type="button" data-p="total" aria-pressed="true">ของปริมาณนี้ทั้งหมด</button><button type="button" data-p="100" aria-pressed="false">ต่อ 100 (ตามฉลาก)</button></div></div>
+    <label class="f"><span id="qkL">แคลอรี่ (kcal)</span><input id="qk" type="number" step="any" inputmode="decimal" min="0" max="5000" required></label>
+    <div class="row" style="gap:8px"><label class="f" style="flex:1">โปรตีน ก.<input id="qp" type="number" step="any" inputmode="decimal" min="0"></label><label class="f" style="flex:1">คาร์บ ก.<input id="qc" type="number" step="any" inputmode="decimal" min="0"></label><label class="f" style="flex:1">ไขมัน ก.<input id="qfat" type="number" step="any" inputmode="decimal" min="0"></label></div>
+    <div class="note info" id="qprev" hidden></div>
     <label class="row" style="gap:10px"><span class="switch"><input type="checkbox" id="qsave"><i></i></span><span>บันทึกเป็น "เมนูของฉัน" ไว้ใช้ครั้งหน้า</span></label>
     <button class="btn pri full">ต่อไป</button></form>`;
+  const num = id => +$(id).value || 0;
+  const preview = () => {
+    const g = num('#qg'), k = num('#qk');
+    $('#qkL').textContent = per === '100' ? `แคลอรี่ต่อ 100 ${unit} (kcal)` : 'แคลอรี่ (kcal)';
+    const box = $('#qprev');
+    if (per === '100' && g && k) { const f = g / 100; box.hidden = false; box.textContent = `${fmt(g)} ${unit} = ${fmt(k * f)} kcal · P ${fmt(num('#qp') * f, 1)} · C ${fmt(num('#qc') * f, 1)} · F ${fmt(num('#qfat') * f, 1)}`; }
+    else box.hidden = true;
+  };
+  $$('#qu [data-u]', el).forEach(b => b.onclick = () => { unit = b.dataset.u; $$('#qu [data-u]', el).forEach(x => x.setAttribute('aria-pressed', x === b)); preview(); });
+  $$('#qper [data-p]', el).forEach(b => b.onclick = () => { per = b.dataset.p; $$('#qper [data-p]', el).forEach(x => x.setAttribute('aria-pressed', x === b)); preview(); });
+  ['#qg', '#qk', '#qp', '#qc', '#qfat'].forEach(id => $(id).addEventListener('input', preview));
   $('#qf').onsubmit = e => {
     e.preventDefault();
-    const f = { name: $('#qn').value.trim(), serving: '1 ส่วน', g: 100, kcal: +$('#qk').value || 0, p: +$('#qp').value || 0, c: +$('#qc').value || 0, f: +$('#qfat').value || 0, fib: 0, na: 0, sug: 0 };
-    if ($('#qsave').checked) { S.mine = S.mine.filter(x => x.name !== f.name); S.mine.unshift({ ...f, id: 'my' + uid() }); save(); }
-    openReview({ title: f.name, items: [itemFrom(f, 'quick')], meal: ADD.meal, src: 'quick' });
+    const g = num('#qg');
+    if (per === '100' && !g) { toast('ใส่ปริมาณที่กินด้วย เพื่อคำนวณจากค่าต่อ 100'); $('#qg').focus(); return; }
+    const ref = per === '100' ? 100 : (g || 100);
+    const f = { name: $('#qn').value.trim(), serving: g ? `${fmt(g)} ${unit}` : '1 ส่วน', g: ref, kcal: num('#qk'), p: num('#qp'), c: num('#qc'), f: num('#qfat'), fib: 0, na: 0, sug: 0 };
+    if (S.mine && $('#qsave').checked) { S.mine = S.mine.filter(x => x.name !== f.name); S.mine.unshift({ ...f, id: 'my' + uid(), ...(per === '100' ? { serving: `ต่อ 100 ${unit}` } : {}) }); save(); }
+    const it = itemFrom(f, 'quick'); if (g) it.g = g; it.sub = f.serving; if (unit === 'มล.') it.unit = 'มล.';
+    openReview({ title: f.name, items: [it], meal: ADD.meal, src: 'quick' });
   };
 }
 
@@ -895,7 +915,7 @@ function renderReview() {
   <section class="card" style="margin-top:14px;padding:4px 16px">${RV.items.map((it, i) => { const n = nut[i];
     return `<div class="item"><div class="nmr"><input value="${esc(it.name)}" data-nm="${i}" aria-label="ชื่อรายการ" maxlength="60"><span class="k">${fmt(n.kcal)} kcal</span><button class="icon-btn" data-rm="${i}" aria-label="ลบรายการ">${icon('trash')}</button></div>
       ${it.sub ? `<div class="mute xs">${esc(it.sub)}</div>` : ''}
-      <div class="step"><button data-st="${i}" data-d="-1" aria-label="ลดปริมาณ">${icon('minus')}</button><input type="number" inputmode="decimal" min="1" value="${Math.round(it.g)}" data-g="${i}" aria-label="กรัม"><span class="mute sm">กรัม</span><button data-st="${i}" data-d="1" aria-label="เพิ่มปริมาณ">${icon('plus')}</button>
+      <div class="step"><button data-st="${i}" data-d="-1" aria-label="ลดปริมาณ">${icon('minus')}</button><input type="number" inputmode="decimal" min="1" value="${Math.round(it.g)}" data-g="${i}" aria-label="${it.unit || 'กรัม'}"><span class="mute sm">${it.unit || 'กรัม'}</span><button data-st="${i}" data-d="1" aria-label="เพิ่มปริมาณ">${icon('plus')}</button>
         ${it.src === 'db' && it.g0 ? `<span class="mute sm" style="margin-left:auto">${fmt(it.g / it.g0, 2)} ส่วน</span>` : ''}</div>
       <div class="pm"><span class="p">P ${fmt(n.p, 1)}</span><span class="c">C ${fmt(n.c, 1)}</span><span class="f">F ${fmt(n.f, 1)}</span>${it.conf != null ? `<span><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${confColor(it.conf)}"></i> ${Math.round(it.conf * 100)}%</span>` : ''}</div>
       ${it.basis ? `<div class="basis">${esc(it.basis)}</div>` : ''}</div>`; }).join('') || '<p class="mute">ไม่มีรายการ</p>'}</section>
@@ -961,7 +981,7 @@ async function saveReview() {
   RV.items.forEach((it, i) => {
     const n = itemNut(it);
     S.log[d].push({ id: uid(), gid, gname: RV.items.length > 1 ? title : '', t: t0 + i, meal: RV.meal, name: i === 0 && RV.items.length === 1 ? title : it.name, serving: it.sub, grams: Math.round(it.g), g0: it.g0, base: it.base,
-      kcal: Math.round(n.kcal), p: r1(n.p), c: r1(n.c), f: r1(n.f), fib: r1(n.fib), sug: r1(n.sug), na: Math.round(n.na), src: it.src || RV.src, conf: it.conf, basis: it.basis, note: (RV.note || '').trim(), photo: !!RV.photo || !!old[0]?.photo });
+      kcal: Math.round(n.kcal), p: r1(n.p), c: r1(n.c), f: r1(n.f), fib: r1(n.fib), sug: r1(n.sug), na: Math.round(n.na), src: it.src || RV.src, conf: it.conf, basis: it.basis, note: (RV.note || '').trim(), unit: it.unit, photo: !!RV.photo || !!old[0]?.photo });
   });
   if (RV.photo && (!RV.gid || RV.photoShared)) { await IDB.put(gid, RV.photo); thumbCache[gid] = RV.photo; }
   (RV.extraPhotos || []).forEach((ph, i) => IDB.put(`${gid}:x${i}`, ph));
@@ -974,7 +994,7 @@ async function saveReview() {
 function openEditGroup(d, gid) {
   const es = (S.log[d] || []).filter(e => e.gid === gid); if (!es.length) return;
   ADD = { sh: sheet('แก้ไขรายการ', '') };
-  const items = es.map(e => ({ name: e.name, sub: e.serving || '', g0: e.g0 || e.grams || 100, g: e.grams || e.g0 || 100, src: e.src, conf: e.conf ?? null, basis: e.basis || '',
+  const items = es.map(e => ({ name: e.name, unit: e.unit, sub: e.serving || '', g0: e.g0 || e.grams || 100, g: e.grams || e.g0 || 100, src: e.src, conf: e.conf ?? null, basis: e.basis || '',
     base: e.base || { kcal: e.kcal, p: e.p, c: e.c, f: e.f, fib: e.fib, sug: e.sug, na: e.na } }));
   if (!items.some(i => i.base && i.g0)) items.forEach(i => { i.g0 = i.g = i.g || 100; });
   RV = { gid, date: d, meal: es[0].meal, title: es[0].gname || es[0].name, items, assumptions: [], tip: '', photo: null, hadPhoto: !!es[0].photo, note: es.find(e => e.note)?.note || '' };
