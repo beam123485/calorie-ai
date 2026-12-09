@@ -229,7 +229,7 @@ const rerender = () => { const y = scrollY; route(); window.scrollTo(0, y); };
 let OB = null;
 function renderOnboarding(edit = false) {
   if (!OB) OB = { step: 0, edit, d: Object.assign({ apiKey: S.settings.apiKey, avatar: '', name: '', sex: '', age: 25, height: 165, weight: 60, goal: '', target: 55, pace: 0.5, act: 1.375 }, S.profile || {}) };
-  const d = OB.d, steps = ['welcome', 'body1', 'body2', 'goal', 'pace', 'act', 'ai', 'done'].filter(s => s !== 'pace' || d.goal !== 'maintain');
+  const d = OB.d, steps = ['welcome', 'body1', 'body2', 'goal', 'pace', 'act', 'ai', 'done'].filter(s => (s !== 'pace' || d.goal !== 'maintain') && (s !== 'ai' || !window.IMYANG_CONFIG?.WORKER_URL));
   const st = steps[OB.step];
   const bmi = d.weight / (d.height / 100) ** 2;
   const nextOk = { welcome: true, body1: d.sex && d.age >= 13 && d.age <= 100, body2: d.height >= 120 && d.height <= 230 && d.weight >= 30 && d.weight <= 300, goal: !!d.goal && (d.goal === 'maintain' || (d.target > 25 && (d.goal === 'lose' ? d.target < d.weight : d.target > d.weight))), pace: true, act: true, ai: true, done: true }[st];
@@ -783,7 +783,7 @@ function renderProfile() {
       <label class="sw" style="background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);position:relative" aria-label="เลือกสีเอง"><input type="color" id="accCustom" value="${esc(S.settings.accent)}" style="opacity:0;position:absolute;inset:0;width:100%;height:100%;min-height:0;padding:0;cursor:pointer"></label></div></section>
 
   <section class="card" style="margin-top:14px;padding:4px 16px">
-    <button class="list-btn" id="pAI">${icon('key')}<span>AI ของฉัน (Gemini API key)</span><span class="pill" style="flex:none;${keyOk ? 'color:var(--ok)' : 'color:var(--warn)'}">${keyOk ? 'เชื่อมแล้ว' : workerUrl() ? 'ใช้ Worker' : 'ยังไม่ได้ใส่'}</span></button>
+    <button class="list-btn" id="pAI">${icon('key')}<span>AI ของฉัน</span><span class="pill" style="flex:none;${keyOk || workerUrl() ? 'color:var(--ok)' : 'color:var(--warn)'}">${keyOk ? 'key ของฉัน' : workerUrl() ? 'พร้อมใช้' : 'ยังไม่ได้ใส่'}</span></button>
     <button class="list-btn" id="pShare">${icon('share')}<span>ชวนเพื่อนใช้</span>${icon('right')}</button>
     <label class="list-btn">${icon('run')}<span>บวกแคลอรี่จากการออกกำลังเข้างบ</span><span class="switch"><input type="checkbox" id="pEx" ${S.settings.exerciseBack ? 'checked' : ''}><i></i></span></label></section>
 
@@ -846,13 +846,15 @@ function openCustom() {
 }
 function openAISettings() {
   const st = S.settings;
-  const sh = sheet('AI ของฉัน', `<p class="sm" style="margin-top:0">ใช้ Google Gemini ด้วย API key ของคุณเอง ฟรี · key เก็บในเครื่องนี้เท่านั้น ไม่ถูกส่งไปที่อื่นนอกจาก Google และไม่อยู่ในไฟล์สำรอง</p>
+  const builtIn = !!window.IMYANG_CONFIG?.WORKER_URL;
+  const sh = sheet('AI ของฉัน', `${builtIn ? `<div class="note ok" style="margin-bottom:12px">✓ ใช้ AI ได้เลย ไม่ต้องตั้งค่าอะไร — แอปเชื่อม Gemini ให้แล้ว${st.apiKey ? ' (ตอนนี้ใช้ key ของคุณแทน)' : ''}</div>
+    <details${st.apiKey ? ' open' : ''}><summary class="sm" style="cursor:pointer;font-weight:600">ใช้ Gemini key ของตัวเอง (ไม่บังคับ)</summary><p class="mute xs">ใส่เมื่ออยากมีโควตาของตัวเอง ไม่ต้องแชร์กับคนอื่น</p>` : ''}<p class="sm" style="margin-top:0">ใช้ Google Gemini ด้วย API key ของคุณเอง ฟรี · key เก็บในเครื่องนี้เท่านั้น ไม่ถูกส่งไปที่อื่นนอกจาก Google และไม่อยู่ในไฟล์สำรอง</p>
     <ol class="steps-list"><li>เปิด <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a></li><li>กด <b>Create API key</b> แล้วคัดลอก</li><li>วางในช่องนี้ แล้วกดทดสอบ</li></ol>
     <label class="f" style="margin-top:14px">Gemini API key<div class="keybox"><input id="kIn" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…" value="${esc(st.apiKey)}"><button class="btn line" type="button" id="kShow" aria-label="แสดง/ซ่อน key">👁</button></div></label>
     <label class="f" style="margin-top:12px">โมเดล<select id="kModel"><option value="auto">อัตโนมัติ (แนะนำ)</option>${window.ImyangAI.MODELS.map(m => `<option value="${m}" ${st.model === m ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
     <div class="row" style="margin-top:14px"><button class="btn line" id="kTest">ทดสอบ</button><button class="btn pri" id="kSave" style="flex:1">บันทึก</button></div>
     <div id="kR" style="margin-top:12px"></div>
-    ${st.apiKey ? `<button class="btn ghost full" id="kDel" style="color:var(--warn);margin-top:4px">${icon('trash')} ลบ key ออกจากเครื่องนี้</button>` : ''}
+    ${builtIn ? '</details>' : ''}${st.apiKey ? `<button class="btn ghost full" id="kDel" style="color:var(--warn);margin-top:4px">${icon('trash')} ลบ key ออกจากเครื่องนี้</button>` : ''}
     <details style="margin-top:12px"><summary class="mute sm" style="cursor:pointer">ขั้นสูง: ใช้ Cloudflare Worker แทน</summary>
       <p class="mute xs">ถ้าไม่ได้ใส่ key แอปจะใช้ Worker URL นี้แทน (สำหรับเจ้าของที่ตั้งเซิร์ฟเวอร์เอง)</p>
       <input id="wIn2" type="url" placeholder="https://xxx.workers.dev" value="${esc(st.workerUrl)}"></details>`);
