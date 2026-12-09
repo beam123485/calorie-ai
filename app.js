@@ -187,10 +187,49 @@ const initials = n => (n || '').trim().slice(0, 1).toUpperCase() || '🙂';
 const avatarHTML = (cls = '') => S.profile?.avatar ? `<span class="avatar ${cls}" style="background-image:url('${S.profile.avatar}')"></span>` : `<span class="avatar ${cls}">${esc(initials(S.profile?.name))}</span>`;
 async function pickAvatar(file) {
   if (!file || !file.type.startsWith('image/')) return null;
-  const bmp = await loadBitmap(file), side = Math.min(bmp.width, bmp.height), c = document.createElement('canvas');
-  c.width = c.height = 256;
-  c.getContext('2d').drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 256, 256);
-  return c.toDataURL('image/jpeg', 0.85);
+  const bmp = await loadBitmap(file);
+  return cropper(bmp);
+}
+// ครอปรูปเอง: ลากเพื่อเลื่อน, ถ่างสองนิ้ว/แถบเลื่อนเพื่อซูม, หมุนได้
+function cropper(bmp) {
+  return new Promise(resolve => {
+    const root = document.createElement('div'); root.className = 'crop-bg';
+    root.innerHTML = `<div class="crop" role="dialog" aria-modal="true" aria-label="ครอปรูปโปรไฟล์">
+      <div class="row sp"><button class="btn ghost" id="cpCancel">ยกเลิก</button><b>ครอปรูปโปรไฟล์</b><button class="btn ghost" id="cpOk" style="color:var(--brand)">เสร็จ</button></div>
+      <div class="crop-stage" id="cpStage"><canvas id="cpCv"></canvas><div class="crop-mask"></div></div>
+      <div class="row" style="gap:10px;margin-top:14px"><span class="mute">${icon('image')}</span><input type="range" id="cpZoom" min="1" max="5" step="0.01" value="1" aria-label="ซูม"><button class="icon-btn" id="cpRot" aria-label="หมุน 90 องศา">↻</button></div>
+      <p class="mute xs" style="text-align:center;margin:8px 0 0">ลากเพื่อเลื่อน · ใช้สองนิ้วหรือแถบเลื่อนเพื่อซูม</p></div>`;
+    document.body.appendChild(root);
+    const cv = $('#cpCv', root), stage = $('#cpStage', root), ctx = cv.getContext('2d');
+    let size = stage.clientWidth, dpr = Math.min(2, devicePixelRatio || 1);
+    cv.width = cv.height = size * dpr; cv.style.width = cv.style.height = size + 'px';
+    let rot = 0, zoom = 1, ox = 0, oy = 0;
+    const dims = () => rot % 180 ? [bmp.height, bmp.width] : [bmp.width, bmp.height];
+    const base = () => { const [w, h] = dims(); return size / Math.min(w, h); };
+    const limit = () => { const [w, h] = dims(), sc = base() * zoom; const mx = Math.max(0, (w * sc - size) / 2), my = Math.max(0, (h * sc - size) / 2); ox = clamp(ox, -mx, mx); oy = clamp(oy, -my, my); };
+    const draw = (c = ctx, S2 = size * dpr, k = dpr) => {
+      c.save(); c.clearRect(0, 0, S2, S2); c.fillStyle = '#000'; c.fillRect(0, 0, S2, S2);
+      c.translate(S2 / 2 + ox * k, S2 / 2 + oy * k); c.rotate(rot * Math.PI / 180);
+      const sc = base() * zoom * k; c.drawImage(bmp, -bmp.width * sc / 2, -bmp.height * sc / 2, bmp.width * sc, bmp.height * sc); c.restore();
+    };
+    draw();
+    const pts = new Map(); let last = null, pinch0 = null;
+    stage.addEventListener('pointerdown', e => { stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); last = [e.clientX, e.clientY]; if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch0 = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), z: zoom }; } });
+    stage.addEventListener('pointermove', e => {
+      if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pts.size === 2 && pinch0) { const [a, b] = [...pts.values()]; zoom = clamp(pinch0.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / pinch0.d, 1, 5); $('#cpZoom', root).value = zoom; }
+      else if (pts.size === 1 && last) { ox += e.clientX - last[0]; oy += e.clientY - last[1]; last = [e.clientX, e.clientY]; }
+      limit(); draw();
+    });
+    const up = e => { pts.delete(e.pointerId); pinch0 = null; const v = [...pts.values()][0]; last = v ? [...v] : null; };
+    stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+    stage.addEventListener('wheel', e => { e.preventDefault(); zoom = clamp(zoom * (e.deltaY < 0 ? 1.08 : 0.92), 1, 5); $('#cpZoom', root).value = zoom; limit(); draw(); }, { passive: false });
+    $('#cpZoom', root).oninput = e => { zoom = +e.target.value; limit(); draw(); };
+    $('#cpRot', root).onclick = () => { rot = (rot + 90) % 360; ox = oy = 0; limit(); draw(); };
+    const done = v => { root.remove(); resolve(v); };
+    $('#cpCancel', root).onclick = () => done(null);
+    $('#cpOk', root).onclick = () => { const out = document.createElement('canvas'); out.width = out.height = 512; draw(out.getContext('2d'), 512, 512 / size); done(out.toDataURL('image/jpeg', 0.88)); };
+  });
 }
 function aiErrorText(e) {
   const c = e.code || e.name || '';
@@ -204,6 +243,26 @@ function aiErrorText(e) {
   if (/gemini_429/.test(c)) return 'AI มีคนใช้เยอะ ลองใหม่ในอีกสักครู่';
   if (e instanceof TypeError) return 'ติดต่อ AI ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่';
   return 'AI วิเคราะห์ไม่สำเร็จ ลองใหม่ หรือพิมพ์บอกแทน';
+}
+// เรียนรู้ปริมาณที่ผู้ใช้กินจริง: ถ้าเคยแก้กรัมของเมนูไหน ครั้งหน้าจะปรับให้อัตโนมัติ
+const learnKey = n => String(n || '').toLowerCase().replace(/[\s()]/g, '').slice(0, 40);
+function learnFrom(items) {
+  S.learn ||= {};
+  for (const it of items) {
+    if (it.src !== 'ai' || !it.g0 || it.learnedFrom) continue;
+    const r = it.g / it.g0; if (Math.abs(r - 1) < 0.08) continue;
+    const k = learnKey(it.name), o = S.learn[k] || { r: 1, n: 0 };
+    S.learn[k] = { r: o.n ? o.r * 0.6 + r * 0.4 : r, n: o.n + 1 };
+  }
+}
+function applyLearning(items) {
+  let used = 0;
+  for (const it of items) {
+    const L = S.learn?.[learnKey(it.name)]; if (!L || Math.abs(L.r - 1) < 0.08) continue;
+    it.g = Math.max(1, Math.round(it.g0 * clamp(L.r, 0.3, 3))); it.learnedFrom = true; used++;
+    it.basis = `ปรับตามที่คุณเคยแก้ (×${L.r.toFixed(2)})` + (it.basis ? ' · ' + it.basis : '');
+  }
+  return used;
 }
 function itemsFromAI(j) {
   return j.items.map(x => ({
@@ -319,24 +378,53 @@ function logWeight(kg, d = TODAY()) {
 // ================= water =================
 const wlog = d => { S.wlog ||= {}; if (!S.wlog[d] && S.water?.[d]) S.wlog[d] = [{ id: uid(), t: fromKey(d).getTime() + 12 * 36e5, ml: S.water[d] }]; return S.wlog[d] || []; };
 const waterOf = d => wlog(d).reduce((a, x) => a + x.ml, 0);
-function dropSVG(level, id) {
-  const y = 116 - clamp(level, 0, 1) * 110;
-  return `<svg viewBox="0 0 100 120" class="drop-svg" aria-hidden="true"><defs><clipPath id="${id}"><path d="M50 4C50 4 12 50 12 78a38 38 0 0 0 76 0C88 50 50 4 50 4z"/></clipPath></defs>
-    <path d="M50 4C50 4 12 50 12 78a38 38 0 0 0 76 0C88 50 50 4 50 4z" class="drop-bg"/>
-    <g clip-path="url(#${id})"><g class="lvl" style="transform:translateY(${y}px)">
-      <path class="wave w2" d="M0 4Q12.5 -4 25 4T50 4T75 4T100 4T125 4T150 4T175 4T200 4V140H0Z"/>
-      <path class="wave w1" d="M0 4Q12.5 -3 25 4T50 4T75 4T100 4T125 4T150 4T175 4T200 4V140H0Z"/></g></g>
-    <path d="M50 4C50 4 12 50 12 78a38 38 0 0 0 76 0C88 50 50 4 50 4z" class="drop-line"/>
-    <path d="M30 70c0-8 5-17 10-24" class="drop-shine"/></svg>`;
+function dropSVG(level) {
+  const y = (1 - clamp(level, 0, 1)) * 100;
+  return `<span class="pdrop" aria-hidden="true"><span class="pfill"><span class="plvl" style="transform:translateY(${y}%)">
+    <svg viewBox="0 0 200 20" preserveAspectRatio="none" class="pwave w2"><path d="M0 10Q25 0 50 10T100 10T150 10T200 10V20H0Z"/></svg>
+    <svg viewBox="0 0 200 20" preserveAspectRatio="none" class="pwave w1"><path d="M0 10Q25 2 50 10T100 10T150 10T200 10V20H0Z"/></svg><i></i></span></span>
+    <img src="water-drop.png" alt="" draggable="false"></span>`;
 }
 function renderWaterFab() {
   let fab = $('#waterFab');
   const show = !!S.profile && !$('#tabbar').hidden;
-  if (!fab) { fab = document.createElement('button'); fab.id = 'waterFab'; fab.className = 'water-fab'; fab.type = 'button'; document.body.appendChild(fab); fab.onclick = openWater; }
+  if (!fab) { fab = document.createElement('button'); fab.id = 'waterFab'; fab.className = 'water-fab'; fab.type = 'button'; document.body.appendChild(fab); dragFab(fab); }
   fab.hidden = !show; if (!show) return;
   const d = TODAY(), w = waterOf(d), goal = plan().water;
-  fab.setAttribute('aria-label', `ดื่มน้ำ ${fmt(w)} จาก ${fmt(goal)} มล.`);
-  fab.innerHTML = dropSVG(w / goal, 'dfab') + `<span class="water-pct">${Math.min(100, Math.round(w / goal * 100))}%</span>`;
+  fab.setAttribute('aria-label', `ดื่มน้ำ ${fmt(w)} จาก ${fmt(goal)} มล. (กดค้างเพื่อย้ายตำแหน่ง)`);
+  fab.innerHTML = dropSVG(w / goal) + `<span class="water-pct">${Math.min(100, Math.round(w / goal * 100))}%</span>`;
+  placeFab(fab);
+}
+// ตำแหน่งปุ่มน้ำ เก็บเป็นสัดส่วนของจอ (ใช้ได้ทุกขนาดจอ)
+function placeFab(fab) {
+  const pos = S.settings.waterPos, W = innerWidth, H = innerHeight, sz = 64;
+  if (!pos) { fab.style.left = ''; fab.style.top = ''; fab.style.bottom = ''; return; }
+  fab.style.left = clamp(pos.x * W - sz / 2, 6, W - sz - 6) + 'px';
+  fab.style.top = clamp(pos.y * H - sz / 2, 6, H - sz - 6) + 'px';
+  fab.style.bottom = 'auto';
+}
+addEventListener('resize', () => { const f = $('#waterFab'); if (f) placeFab(f); });
+function dragFab(fab) {
+  let timer = null, dragging = false, sx = 0, sy = 0, moved = false, id = null;
+  fab.addEventListener('contextmenu', e => e.preventDefault());
+  fab.addEventListener('pointerdown', e => {
+    id = e.pointerId; sx = e.clientX; sy = e.clientY; moved = false; dragging = false;
+    try { fab.setPointerCapture(id); } catch {}
+    timer = setTimeout(() => { dragging = true; fab.classList.add('dragging'); if (navigator.vibrate) navigator.vibrate(25); }, 380);
+  });
+  fab.addEventListener('pointermove', e => {
+    if (e.pointerId !== id) return;
+    if (!dragging) { if (Math.hypot(e.clientX - sx, e.clientY - sy) > 10) { clearTimeout(timer); moved = true; } return; }
+    e.preventDefault();
+    S.settings.waterPos = { x: clamp(e.clientX / innerWidth, 0, 1), y: clamp(e.clientY / innerHeight, 0, 1) };
+    placeFab(fab);
+  });
+  const end = e => {
+    if (e.pointerId !== id) return; clearTimeout(timer); id = null;
+    if (dragging) { dragging = false; fab.classList.remove('dragging'); save(); toast('ย้ายปุ่มน้ำแล้ว', 1500); return; }
+    if (!moved && e.type === 'pointerup') openWater();
+  };
+  fab.addEventListener('pointerup', end); fab.addEventListener('pointercancel', end);
 }
 function openWater() {
   const d = TODAY(), goal = plan().water;
@@ -346,7 +434,7 @@ function openWater() {
     const w = waterOf(d), list = wlog(d).slice().sort((a, b) => b.t - a.t);
     pop.innerHTML = `<div class="water-pop" role="dialog" aria-modal="true" aria-label="ดื่มน้ำ">
       <div class="row sp"><h2 style="font-size:19px">ดื่มน้ำวันนี้</h2><button class="icon-btn" id="wpClose" aria-label="ปิด">${icon('close')}</button></div>
-      <div class="water-big ${anim ? 'splash' : ''}">${dropSVG(w / goal, 'dpop')}<div class="water-num"><span class="num" data-tick="${w}" data-key="water">${fmt(w)}</span><small>/ ${fmt(goal)} มล.</small></div></div>
+      <div class="water-big ${anim ? 'splash' : ''}">${dropSVG(w / goal)}<div class="water-num"><span class="num" data-tick="${w}" data-key="water">${fmt(w)}</span><small>/ ${fmt(goal)} มล.</small></div></div>
       <div class="mute sm" style="text-align:center;margin-top:-4px">${w >= goal ? '🎉 ครบเป้าแล้ว เก่งมาก!' : `อีก ${fmt(goal - w)} มล. (ราว ${Math.ceil((goal - w) / 250)} แก้ว)`}</div>
       <div class="water-add">${[[150, 'แก้วเล็ก'], [250, '1 แก้ว'], [500, 'ขวด'], [750, 'ขวดใหญ่']].map(([ml, l]) => `<button class="btn line" data-ml="${ml}"><b>+${ml}</b><span class="xs mute">${l}</span></button>`).join('')}</div>
       <form class="row" id="wpF" style="margin-top:8px"><input id="wpIn" type="number" inputmode="numeric" min="10" max="3000" placeholder="ใส่เอง (มล.)"><button class="btn pri">เพิ่ม</button></form>
@@ -366,6 +454,16 @@ function openWater() {
   const close = () => { pop.classList.add('out'); setTimeout(() => pop.remove(), 180); };
   pop.addEventListener('click', e => { if (e.target === pop) close(); });
   document.body.appendChild(pop); draw();
+  // วางป้อปอัพใกล้ปุ่มน้ำ
+  const r = $('#waterFab')?.getBoundingClientRect(), box = $('.water-pop', pop);
+  if (r && box) {
+    const left = r.left + r.width / 2 < innerWidth / 2, above = r.top > innerHeight / 2;
+    const bw = box.offsetWidth;
+    box.style.left = clamp(left ? r.left : r.right - bw, 10, Math.max(10, innerWidth - bw - 10)) + 'px'; box.style.right = 'auto';
+    box.style.top = above ? 'auto' : Math.min(r.bottom + 10, innerHeight - box.offsetHeight - 10) + 'px';
+    box.style.bottom = above ? Math.max(10, innerHeight - r.top + 10) + 'px' : 'auto';
+    box.style.transformOrigin = `${left ? 'left' : 'right'} ${above ? 'bottom' : 'top'}`;
+  }
 }
 
 // ================= home =================
@@ -398,6 +496,7 @@ function renderHome() {
   </section>
   <section class="card" style="margin-top:14px">
     <div class="macros">${macro('โปรตีน', tot.p, pl.p, 'var(--pro)')}${macro('คาร์บ', tot.c, pl.c, 'var(--carb)')}${macro('ไขมัน', tot.f, pl.f, 'var(--fat)')}</div>
+    ${insightsHTML(k, pl, tot, budget)}
     <div class="micro"><span>ใยอาหาร ${fmt(tot.fib)}/${pl.fib} ก.</span><span class="${tot.sug > pl.sug ? 'hi' : ''}">น้ำตาล ${fmt(tot.sug)}/${pl.sug} ก.</span><span class="${tot.na > pl.na ? 'hi' : ''}">โซเดียม ${fmt(tot.na)}/${fmt(pl.na)} มก.</span></div>
   </section>
   ${MEAL_ORDER.map(m => { const gs = groups[m] || {}, list = Object.values(gs), mk = list.flat().reduce((a, e) => a + e.kcal, 0);
@@ -418,6 +517,7 @@ function renderHome() {
   $$('[data-delg]').forEach(b => b.onclick = e => { e.stopPropagation(); removeGroupUndo(k, b.dataset.delg); });
   $$('[data-gid]').forEach(b => b.onclick = () => { if (DELMODE) return; openEditGroup(k, b.dataset.gid); });
   $('#exAdd').onclick = openExercise;
+  $('#sugBtn')?.addEventListener('click', () => openSuggest(budget - tot.kcal, pl, tot));
   $$('[data-exdel]').forEach(b => b.onclick = () => { S.ex[k] = S.ex[k].filter(x => x.id !== b.dataset.exdel); save(); rerender(); });
   fillThumbs($('#view'));
 }
@@ -436,6 +536,39 @@ function toastAction(msg, label, fn, ms = 6000) {
   el.innerHTML = `<span>${esc(msg)}</span><button type="button">${esc(label)}</button>`;
   el.querySelector('button').onclick = () => { fn(); el.remove(); };
   $('#toastRoot').replaceChildren(el); setTimeout(() => el.remove(), ms);
+}
+// ---------- ผู้ช่วยอัจฉริยะ (คิดในเครื่อง ไม่ใช้โควตา AI) ----------
+function insightsHTML(k, pl, tot, budget) {
+  if (k !== TODAY()) return '';
+  const h = new Date().getHours() + new Date().getMinutes() / 60, left = budget - tot.kcal, out = [];
+  const dayFrac = clamp((h - 7) / 14, 0, 1);
+  if (left < -50) out.push(['warn', `เกินเป้า ${fmt(-left)} kcal — ไม่เป็นไร พรุ่งนี้เริ่มใหม่ หรือเดินเร็ว 30 นาทีช่วยได้ราว ${fmt(3.3 * curWeight() * 0.5)} kcal`]);
+  else if (h >= 15 && tot.p < pl.p * 0.55) out.push(['pro', `โปรตีนยังขาด ${fmt(pl.p - tot.p)} ก. มื้อถัดไปเน้นอกไก่ ไข่ ปลา หรือเต้าหู้`]);
+  else if (h >= 17 && left > 250) out.push(['ok', `เหลือ ${fmt(left)} kcal สำหรับมื้อเย็น`]);
+  else if (h < 10.5 && !(S.log[k] || []).some(e => e.meal === 'b')) out.push(['ok', 'ยังไม่ได้บันทึกมื้อเช้า กินเช้าช่วยให้ไม่หิวจัดตอนกลางวัน']);
+  if (tot.na > pl.na * 0.85) out.push(['warn', `โซเดียม ${fmt(tot.na)} มก. ใกล้/เกินเป้า ลดน้ำซุป น้ำจิ้ม และของหมักดอง`]);
+  if (tot.sug > pl.sug) out.push(['warn', `น้ำตาลวันนี้ ${fmt(tot.sug)} ก. เกินที่แนะนำ ลองสั่งหวานน้อย`]);
+  const w = waterOf(k);
+  if (dayFrac > 0.3 && w < pl.water * dayFrac * 0.6) out.push(['water', `ดื่มน้ำ ${fmt(w)} มล. น้อยกว่าที่ควรในตอนนี้ (~${fmt(Math.round(pl.water * dayFrac / 50) * 50)})`]);
+  const week = Array.from({ length: 7 }, (_, i) => dayTotals(addDays(k, -i - 1)).kcal).filter(x => x > 0);
+  if (!out.length && week.length >= 4) { const avg = week.reduce((a, b) => a + b) / week.length, diff = avg - pl.kcal; out.push(['ok', Math.abs(diff) < 150 ? `7 วันที่ผ่านมาเฉลี่ย ${fmt(avg)} kcal ตรงเป้ามาก 👏` : `7 วันที่ผ่านมาเฉลี่ย ${fmt(avg)} kcal (${diff > 0 ? 'เกิน' : 'ต่ำกว่า'}เป้า ${fmt(Math.abs(diff))})`]); }
+  const show = left > 150 && h >= 10;
+  if (!out.length && !show) return '';
+  return `<div class="insights">${out.slice(0, 2).map(([t, m]) => `<div class="ins ${t}">${icon(t === 'water' ? 'drop' : t === 'warn' ? 'bolt' : 'sparkle')}<span>${esc(m)}</span></div>`).join('')}
+    ${show ? `<button class="btn line full" id="sugBtn" style="min-height:40px;margin-top:8px;font-size:14px">${icon('sparkle')} แนะนำเมนูที่พอดีกับที่เหลือ ${fmt(left)} kcal</button>` : ''}</div>`;
+}
+function openSuggest(left, pl, tot) {
+  const gapP = Math.max(0, pl.p - tot.p), naHigh = tot.na > pl.na * 0.7, meal = mealOf(Date.now());
+  const mealCats = meal === 's' ? ['ผลไม้', 'ของหวาน', 'เครื่องดื่ม', 'สากล'] : null;
+  const freq = new Set(frequentFor(meal, 15).map(o => learnKey(o.name)));
+  const target = meal === 's' ? Math.min(left, 250) : Math.min(left, pl.kcal * 0.4);
+  const scored = DB.filter(f => f.kcal > 40 && f.kcal <= left * 0.95 && f.cat !== 'เครื่องดื่ม' || (meal === 's' && f.kcal <= left && f.kcal > 20)).filter(f => !mealCats || mealCats.includes(f.cat))
+    .map(f => { let sc = -Math.abs(f.kcal - target) / Math.max(target, 1); sc += gapP > 20 ? (f.p * 4 / Math.max(f.kcal, 1)) * 2 : 0; if (naHigh) sc -= f.na / 3000; if (freq.has(learnKey(f.name))) sc += 0.4; return { f, sc }; })
+    .sort((a, b) => b.sc - a.sc).slice(0, 8);
+  ADD = { meal };
+  ADD.sh = sheet('เมนูที่พอดีกับคุณตอนนี้', `<p class="sm mute" style="margin-top:0">เหลือ ${fmt(left)} kcal${gapP > 20 ? ` · โปรตีนยังขาด ${fmt(gapP)} ก. จึงเน้นเมนูโปรตีนสูง` : ''}${naHigh ? ' · เลี่ยงเมนูเค็ม' : ''}</p>
+    <div class="card" style="padding:4px 14px">${scored.map(({ f }, i) => `<button class="res" data-sg="${i}"><span class="nm"><b>${esc(f.name)}</b><div class="mute xs">${esc(f.serving)} · P ${fmt(f.p)} C ${fmt(f.c)} F ${fmt(f.f)}${freq.has(learnKey(f.name)) ? ' · ⭐ คุณกินบ่อย' : ''}</div></span><span class="k">${fmt(f.kcal)}</span></button>`).join('') || '<p class="mute">ไม่มีเมนูที่พอดี</p>'}</div>`);
+  $$('[data-sg]', ADD.sh.body).forEach(b => b.onclick = () => { const f = scored[+b.dataset.sg].f; openReview({ title: f.name, items: [itemFrom(f, 'db')], meal, src: 'db' }); });
 }
 function greet() { const h = new Date().getHours(); return h < 11 ? 'อรุณสวัสดิ์' : h < 17 ? 'สวัสดีตอนบ่าย' : 'สวัสดีตอนเย็น'; }
 
@@ -467,8 +600,9 @@ function renderAdd() {
   try { localStorage.setItem('imyang.mode', m); } catch {}
   const noAI = !aiReady() && (m === 'photo' || m === 'text');
   b.innerHTML = `<div class="modes">${MODES.map(([v, ic, l]) => `<button data-mode="${v}" aria-pressed="${v === m}">${icon(ic)}${l}</button>`).join('')}</div>
-    ${noAI ? `<div class="note info" style="margin-bottom:12px">ใส่ Gemini API key ของคุณก่อน (ฟรี ใช้เวลา 1 นาที) จึงจะถ่ายรูปให้ AI ได้ <button class="btn line" id="goAI" style="margin-top:10px;width:100%">${icon('key')} ใส่ API key</button></div>` : ''}<div id="addBody"></div>`;
+    ${quickPicksHTML(ADD.meal)}${noAI ? `<div class="note info" style="margin-bottom:12px">ใส่ Gemini API key ของคุณก่อน (ฟรี ใช้เวลา 1 นาที) จึงจะถ่ายรูปให้ AI ได้ <button class="btn line" id="goAI" style="margin-top:10px;width:100%">${icon('key')} ใส่ API key</button></div>` : ''}<div id="addBody"></div>`;
   $$('[data-mode]', b).forEach(x => x.onclick = () => { ADD.mode = x.dataset.mode; renderAdd(); });
+  $$('[data-qp]', b).forEach(x => x.onclick = () => reuseGroup(QP[+x.dataset.qp]));
   $('#goAI')?.addEventListener('click', () => { ADD.sh.close(); openAISettings(); });
   ({ photo: addPhoto, text: addText, search: addSearch, barcode: addBarcode, quick: addQuick })[m]($('#addBody'));
 }
@@ -495,7 +629,8 @@ async function runPhoto(file, hint) {
     const j = await analyze({ image: big.split(',')[1], hint });
     clearInterval(timer);
     if (!j.is_food) { el.innerHTML = `<div class="scan still"><img src="${big}" alt=""></div><div class="note" style="margin-top:12px">ไม่เห็นอาหารในรูปนี้ ลองถ่ายใหม่ให้เห็นจานชัดๆ หรือ <a href="#" id="toText">พิมพ์บอกแทน</a></div>`; $('#toText').onclick = e => { e.preventDefault(); ADD.mode = 'text'; renderAdd(); }; return; }
-    openReview({ title: j.dish, items: itemsFromAI(j), photo: thumb, big, meal: ADD.meal, assumptions: j.assumptions, tip: j.tip, src: 'ai' });
+    const items = itemsFromAI(j), used = applyLearning(items);
+    openReview({ title: j.dish, items, photo: thumb, big, meal: ADD.meal, assumptions: j.assumptions, tip: j.tip, src: 'ai', recalcInfo: used ? `🧠 ปรับปริมาณ ${used} รายการตามนิสัยการกินของคุณ` : '' });
   } catch (e) {
     clearInterval(timer);
     el.innerHTML = `<div class="scan still"><img src="${big}" alt=""></div><div class="note" style="margin-top:12px">${esc(aiErrorText(e))}</div><div class="row" style="margin-top:12px"><button class="btn pri" id="retry">ลองใหม่</button><button class="btn line" id="toSearch">ค้นหาเมนูเอง</button></div>`;
@@ -514,7 +649,8 @@ function addText(el, pre = '') {
     try {
       const j = await analyze({ text });
       if (!j.items.length) throw Object.assign(new Error('empty'), { code: 'empty' });
-      openReview({ title: j.dish, items: itemsFromAI(j), meal: ADD.meal, assumptions: j.assumptions, tip: j.tip, src: 'ai', text });
+      const items = itemsFromAI(j), used = applyLearning(items);
+      openReview({ title: j.dish, items, meal: ADD.meal, assumptions: j.assumptions, tip: j.tip, src: 'ai', text, recalcInfo: used ? `🧠 ปรับปริมาณ ${used} รายการตามนิสัยการกินของคุณ` : '' });
     } catch (e) {
       $('#tOut').innerHTML = `<div class="note" style="margin-top:12px">${esc(aiErrorText(e))}</div>`;
       $('#tGo').disabled = false; $('#tGo').innerHTML = `${icon('sparkle')} ลองอีกครั้ง`;
@@ -561,6 +697,33 @@ function addQuick(el) {
     if ($('#qsave').checked) { S.mine = S.mine.filter(x => x.name !== f.name); S.mine.unshift({ ...f, id: 'my' + uid() }); save(); }
     openReview({ title: f.name, items: [itemFrom(f, 'quick')], meal: ADD.meal, src: 'quick' });
   };
+}
+
+// ---------- เมนูที่กินบ่อยในมื้อนี้ ----------
+let QP = [];
+function frequentFor(meal, n = 6) {
+  const by = {}, cut = addDays(TODAY(), -45);
+  for (const [d, es] of Object.entries(S.log)) {
+    if (d < cut) continue;
+    const gs = {}; for (const e of es) (gs[e.gid] ||= []).push(e);
+    for (const g of Object.values(gs)) {
+      const name = g[0].gname || g[0].name, k = learnKey(name);
+      const o = by[k] ||= { name, n: 0, same: 0, last: '', g, d };
+      o.n++; if (g[0].meal === meal) o.same++; if (d >= o.last) { o.last = d; o.g = g; o.d = d; }
+    }
+  }
+  return Object.values(by).map(o => ({ ...o, score: o.same * 2 + o.n + (o.last >= addDays(TODAY(), -3) ? 1 : 0) })).sort((a, b) => b.score - a.score).slice(0, n);
+}
+function quickPicksHTML(meal) {
+  QP = frequentFor(meal); if (!QP.length) return '';
+  return `<div class="eyebrow" style="margin:-4px 0 6px">⚡ กินบ่อยช่วง${MEALS[meal].replace('มื้อ', '')}</div><div class="chips" style="margin-bottom:14px">${QP.map((o, i) => `<button class="chip qp" data-qp="${i}">${esc(o.name)} <span class="mute">${fmt(o.g.reduce((a, e) => a + e.kcal, 0))}</span></button>`).join('')}</div>`;
+}
+function reuseGroup(o) {
+  if (!o) return;
+  const items = o.g.map(e => ({ name: e.name, sub: e.serving || '', g0: e.g0 || e.grams || 100, g: e.grams || 100, src: e.src === 'ai' ? 'ai-reuse' : e.src, conf: null, basis: '', base: e.base || { kcal: e.kcal, p: e.p, c: e.c, f: e.f, fib: e.fib, sug: e.sug, na: e.na } }));
+  if (!o.g[0].base) items.forEach(i => { i.g0 = i.g; });
+  openReview({ title: o.name, items, meal: ADD.meal, src: 'recent' });
+  if (o.g[0].photo) IDB.get(o.g[0].gid).then(p => { if (p && RV) { RV.photo = p; RV.photoShared = true; renderReview(); } });
 }
 
 // ---------- barcode ----------
@@ -691,6 +854,7 @@ function pickExtra() {
   $('#pxQ').oninput = e => { q = e.target.value; draw(); }; $('#pxBack').onclick = renderReview; draw(); $('#pxQ').focus();
 }
 async function saveReview() {
+  learnFrom(RV.items);
   const d = RV.date, gid = RV.gid || uid(), now = Date.now();
   const old = RV.gid ? (S.log[d] || []).filter(e => e.gid === gid) : [];
   const t0 = old[0]?.t || (d === TODAY() ? now : fromKey(d).getTime() + 12 * 36e5);
@@ -701,7 +865,7 @@ async function saveReview() {
     S.log[d].push({ id: uid(), gid, gname: RV.items.length > 1 ? title : '', t: t0 + i, meal: RV.meal, name: i === 0 && RV.items.length === 1 ? title : it.name, serving: it.sub, grams: Math.round(it.g), g0: it.g0, base: it.base,
       kcal: Math.round(n.kcal), p: r1(n.p), c: r1(n.c), f: r1(n.f), fib: r1(n.fib), sug: r1(n.sug), na: Math.round(n.na), src: it.src || RV.src, conf: it.conf, basis: it.basis, note: (RV.note || '').trim(), photo: !!RV.photo || !!old[0]?.photo });
   });
-  if (RV.photo && !RV.gid) { await IDB.put(gid, RV.photo); thumbCache[gid] = RV.photo; }
+  if (RV.photo && (!RV.gid || RV.photoShared)) { await IDB.put(gid, RV.photo); thumbCache[gid] = RV.photo; }
   if (RV.big && !RV.gid) await IDB.put(gid + ':big', toSmaller(RV.big));
   save(); ADD.sh.close(); RV = null;
   if (location.hash !== '#home' && location.hash !== '') location.hash = '#home'; else rerender();
@@ -863,6 +1027,7 @@ function renderProfile() {
 
   <section class="card" style="margin-top:14px;padding:4px 16px">
     <button class="list-btn" id="pAI">${icon('key')}<span>AI ของฉัน</span><span class="pill" style="flex:none;${keyOk || workerUrl() ? 'color:var(--ok)' : 'color:var(--warn)'}">${keyOk ? 'key ของฉัน' : workerUrl() ? 'พร้อมใช้' : 'ยังไม่ได้ใส่'}</span></button>
+    <button class="list-btn" id="pWpos">${icon('drop')}<span>ย้ายปุ่มน้ำกลับที่เดิม</span><span class="mute xs" style="flex:none">กดค้างที่หยดน้ำเพื่อลากได้</span></button>
     <button class="list-btn" id="pShare">${icon('share')}<span>ชวนเพื่อนใช้</span>${icon('right')}</button>
     <label class="list-btn">${icon('run')}<span>บวกแคลอรี่จากการออกกำลังเข้างบ</span><span class="switch"><input type="checkbox" id="pEx" ${S.settings.exerciseBack ? 'checked' : ''}><i></i></span></label></section>
 
@@ -886,6 +1051,7 @@ function renderProfile() {
   $('#pEdit').onclick = () => { OB = null; renderOnboarding(true); OB.step = 1; renderOnboarding(true); };
   $('#pCustom').onclick = openCustom; $('#pAI').onclick = openAISettings;
   $('#pShare').onclick = openShare;
+  $('#pWpos').onclick = () => { delete S.settings.waterPos; save(); renderWaterFab(); toast('ย้ายปุ่มน้ำกลับมุมซ้ายล่างแล้ว'); };
   $('#pEx').onchange = e => { S.settings.exerciseBack = e.target.checked; save(); };
   $('#pExport').onclick = exportJSON; $('#pCsv').onclick = exportCSV;
   $('#pImport').onchange = e => importJSON(e.target.files[0]);
@@ -964,6 +1130,10 @@ async function importJSON(file) {
     save(); toast('กู้คืนข้อมูลแล้ว'); location.hash = '#home'; route();
   } catch { toast('ไฟล์นี้ไม่ใช่ไฟล์สำรองของอิ่มยัง?'); }
 }
+
+// ================= ล็อกการซูม (มือถือ) =================
+['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
+document.addEventListener('touchmove', e => { if (e.touches.length > 1 && !e.target.closest('.crop-stage')) e.preventDefault(); }, { passive: false });
 
 // ================= start =================
 applyTheme();
