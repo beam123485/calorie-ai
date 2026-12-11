@@ -35,6 +35,19 @@ const THAI_REFERENCE = `
 กระเทียมเจียว 1 ช้อนโต๊ะ | 8 | 50 | 0.5 | 2 | 4.5
 ไก่คั่วพริกเกลือ ราดข้าว กล่องโฟม | 470 | 720 | 60 | 75 | 18
 ข้าวกล่อง 7-Eleven EZYGO ทั่วไป | 220–300 | 380–470 | 13–25 | 55–73 | 5–15
+อกไก่ทอดชุบแป้ง 1 ชิ้น | 160 | 400 | 38 | 14 | 22
+ไก่ทอดหาดใหญ่ สะโพก 1 ชิ้น | 150 | 400 | 28 | 12 | 27
+ปีกไก่ทอด 1 ชิ้น (ส่วนกินได้) | 45 | 145 | 9 | 5 | 10
+น่องไก่ติดหนัง สุก 100 ก. | 100 | 210 | 27 | 0 | 11
+ปีกไก่ติดหนัง สุก 100 ก. | 100 | 290 | 27 | 0 | 19.5
+หนังไก่ทอด | 50 | 240 | 10 | 1 | 22
+ข้าวมันไก่ทอด | 350 | 700 | 28 | 78 | 30
+ข้าวไก่กระเทียมพริกไทย | 330 | 620 | 30 | 75 | 22
+ลาบไก่ | 150 | 180 | 24 | 6 | 7
+ยำอกไก่ | 200 | 200 | 30 | 10 | 4
+อกไก่นุ่มซูวี (ซอง) | 90 | 90 | 18–20 | 1–2 | 1–2
+ข้าวกล้องสุก 100 ก. | 100 | 123 | 2.7 | 25.6 | 1
+ไข่ต้ม 1 ฟอง | 50 | 75 | 6.3 | 0.6 | 5.3
 `.trim();
 
 const PROMPT = `You are a registered dietitian who specialises in Thai and international food, estimating nutrition for a calorie-tracking app.
@@ -45,6 +58,7 @@ Method — follow in order:
 2. Estimate the edible weight in grams of each item using visual scale cues: a standard Thai rice plate is ~23 cm wide, a noodle bowl ~18 cm, a tablespoon 15 ml, one ทัพพี of rice ≈ 55 g cooked. Typical Thai street-food plates hold 150–220 g rice. Do not default to "1 serving"; reason from what is actually there.
 3. For Thai dishes, use values consistent with the Thai Food Composition Database (INMU, Mahidol) and the reference table below; for others use USDA FoodData Central. Use COOKED-weight values for cooked meat and rice (cooked chicken breast ≈165 kcal/100 g, cooked jasmine rice ≈130 kcal/100 g).
 4. Cooking fat is the most common under-estimate, so handle it explicitly: for any stir-fried (ผัด, คั่ว, กะเพรา), deep-fried (ทอด) dish or a dish topped with fried garlic/shallot (กระเทียมเจียว, หอมเจียว), add a SEPARATE item named "น้ำมันที่ใช้ปรุง" with its grams of oil. Thai street/food-stall plates typically use 10–20 g oil (1–1.5 tbsp) per plate; shops labelled healthy/คลีน 3–7 g. Do not hide this oil inside the meat item and do not omit it. Also count coconut milk, sugar in drinks and sauces.
+4b. For chicken, identify the cut (breast/อก, thigh/สะโพก, drumstick/น่อง, wing/ปีก), whether skin is on, and the cooking method (boiled/steamed, grilled, stir-fried, deep-fried, battered). These change fat 3–6×: skinless breast ≈3.6 g fat/100 g cooked, thigh with skin ≈15 g, battered fried ≈14 g plus 8–14 g carb. Pale, smooth, fibrous slices = breast; darker, juicier, irregular pieces = thigh. Estimate meat grams after removing bones.
 5. Takeaway foam box (กล่องโฟม) usually holds 180–250 g cooked rice; "พิเศษ" means about 1.5× the normal meat. Thai street dishes usually contain 900–1,600 mg sodium per plate.
 6. If a nutrition label, packaged product or a 7-Eleven box (EZYGO, EZY Choice, CP etc.) is visible, read and use its label values per pack instead of estimating.
 7. If the user states a measured total weight, make the item grams add up to that weight.

@@ -69,12 +69,16 @@ const DB = (window.FOODS || []).map((r, i) => {
   const [name, kw, serving, g, p, c, f, fib, na, cat, alc = 0] = r;
   return { id: 'db' + i, name, kw: (name + ' ' + kw).toLowerCase(), serving, g, p, c, f, fib, na, cat, kcal: Math.round(4 * p + 4 * c + 9 * f + 7 * alc), sug: 0 };
 });
+(window.FOODS_CH || []).forEach((r, i) => {
+  const [name, kw, serving, g, p, c, f, fib, na, cat] = r;
+  DB.push({ id: 'ch' + i, name, kw: (name + ' ' + kw).toLowerCase(), serving, g, p, c, f, fib, na, cat, kcal: Math.round(4 * p + 4 * c + 9 * f), sug: 0 });
+});
 // สินค้าเซเว่น: kcal ตามฉลาก, ถ้าไม่รู้น้ำหนัก ใช้หน่วย "ส่วน"
 (window.FOODS_7 || []).forEach((r, i) => {
   const [name, serving, g, p, c, f, na, kcal, src] = r;
   DB.push({ id: 's7' + i, name, kw: (name + ' เซเว่น 7-11 711 seven eleven ' + serving).toLowerCase(), serving, g: g || 0, p, c, f, fib: 0, na, cat: 'เซเว่น', kcal, sug: 0, src7: src });
 });
-const CATS = ['ทั้งหมด', 'เซเว่น', ...new Set(DB.map(x => x.cat).filter(c => c !== 'เซเว่น'))];
+const CATS = ['ทั้งหมด', 'ไก่', 'สุขภาพ', 'เซเว่น', ...new Set(DB.map(x => x.cat).filter(c => !['เซเว่น', 'ไก่', 'สุขภาพ'].includes(c)))];
 // รายการพร้อมค่าตั้งต้น -> item ที่ปรับกรัมได้
 function itemFrom(o, src) {
   if (!o.g) return { name: o.name, sub: o.serving || '', g0: 1, g: 1, unit: 'ส่วน', src, conf: null, basis: o.src7 && o.src7 !== 'label' ? 'แคลอรี่จากฉลาก/รีวิว · สารอาหารโดยประมาณ' : '',
@@ -325,6 +329,31 @@ function applyDishMemory(items) {
   }
   return used;
 }
+// ค่าต่อ 100 ก. มาตรฐานของอาหารพื้นฐาน (USDA, สุกแล้ว) — ถ้า AI ให้ความหนาแน่นพลังงานคลาดเกิน ±20–25% จะปรับกลับ โดยคงน้ำหนักที่ AI ประเมินไว้
+const DENS = [
+  [/ข้าวสวย|ข้าวหอมมะลิ|ข้าวเปล่า|steamed rice|jasmine rice/i, { p: 2.7, c: 28, f: 0.3, fib: 0.4 }, /ผัด|มัน|หมก|fried|ต้ม|โจ๊ก|ราด|กะเพรา/],
+  [/ข้าวกล้อง|brown rice/i, { p: 2.7, c: 25.6, f: 1, fib: 1.6 }, /ผัด|fried/],
+  [/ไรซ์เบอร์รี่|riceberry/i, { p: 3, c: 27, f: 1.1, fib: 2 }, /ผัด|fried/],
+  [/ข้าวเหนียว|sticky rice/i, { p: 2, c: 21, f: 0.2, fib: 1 }, /มะม่วง|มูน|ปิ้ง|ทุเรียน/],
+  [/อกไก่|สันในไก่|chicken breast|tenderloin/i, { p: 31, c: 0, f: 3.6, fib: 0 }, /ทอด|ชุบ|fried|คั่ว|ผัด|ติดหนัง|skin|ซอส|เทอริ|กะเพรา|ยำ|ลาบ|สลัด|แกง|ข้าว|crispy|batter/i],
+  [/ไข่ต้ม|boiled egg/i, { p: 12.6, c: 1.1, f: 10.6, fib: 0 }, /ยำ|พะโล้/],
+  [/บรอกโคลี|broccoli/i, { p: 2.4, c: 7, f: 0.4, fib: 3.3 }, /ผัด|fried|ชีส/],
+];
+function densityGuard(items) {
+  let n = 0;
+  for (const it of items) {
+    if (it.unit === 'ส่วน' || !it.g0) continue;
+    const hit = DENS.find(([re, , ex]) => re.test(it.name + ' ' + (it.sub || '')) && !(ex && ex.test(it.name)));
+    if (!hit) continue;
+    const d = hit[1], ref = 4 * d.p + 4 * d.c + 9 * d.f, ai = (it.base.kcal || (4 * it.base.p + 4 * it.base.c + 9 * it.base.f)) / it.g0 * 100;
+    if (!ai || (ai / ref > 0.8 && ai / ref < 1.25)) continue;
+    const k = it.g0 / 100;
+    it.base = { ...it.base, p: d.p * k, c: d.c * k, f: d.f * k, fib: d.fib * k, kcal: ref * k };
+    it.basis = `ปรับเป็นค่ามาตรฐาน ${Math.round(ref)} kcal/100 ก. (AI ให้ ${Math.round(ai)})` + (it.basis ? ' · ' + it.basis : '');
+    n++;
+  }
+  return n;
+}
 // กันน้ำมันหาย: เมนูผัด/ทอด/เจียว ที่ AI ไม่ได้นับน้ำมันแยก และไขมันรวมต่ำผิดปกติ
 function oilGuard(items, dish) {
   const text = [dish, ...items.map(i => i.name)].join(' ');
@@ -342,9 +371,9 @@ function scaleToWeight(items, W) {
   const k = W / sum; gi.forEach(i => { i.g = Math.max(1, Math.round(i.g * k * 10) / 10); }); return true;
 }
 function smartItems(j, weighed) {
-  const items = itemsFromAI(j), a = applyDishMemory(items), b = applyLearning(items), o = oilGuard(items, j.dish);
+  const items = itemsFromAI(j), dg = densityGuard(items), a = applyDishMemory(items), b = applyLearning(items), o = oilGuard(items, j.dish);
   const w = weighed && scaleToWeight(items, weighed);
-  const info = [a || b ? `🧠 ปรับ ${Math.max(a, b)} รายการตามที่คุณเคยบันทึก` : '', o ? '🫗 เพิ่มน้ำมันที่ใช้ปรุงให้ (AI ไม่ได้นับ)' : '', w ? `⚖️ ปรับให้รวมเท่าที่ชั่งได้ ${fmt(weighed, 1)} ก.` : ''].filter(Boolean).join(' · ');
+  const info = [a || b ? `🧠 ปรับ ${Math.max(a, b)} รายการตามที่คุณเคยบันทึก` : '', o ? '🫗 เพิ่มน้ำมันที่ใช้ปรุงให้ (AI ไม่ได้นับ)' : '', dg ? `📐 ปรับ ${dg} รายการพื้นฐานให้ตรงค่ามาตรฐาน` : '', w ? `⚖️ ปรับให้รวมเท่าที่ชั่งได้ ${fmt(weighed, 1)} ก.` : ''].filter(Boolean).join(' · ');
   return { items, info };
 }
 function itemsFromAI(j) {
@@ -762,7 +791,7 @@ function addText(el, pre = '') {
   };
 }
 // รูปประกอบในผลค้นหา: ใช้รูปที่ผู้ใช้เคยถ่ายเมนูนั้นเอง ไม่มีก็แสดงไอคอนหมวด
-const CAT_IC = { 'ข้าวจานเดียว': '🍛', 'เส้น': '🍜', 'แกงและต้ม': '🥘', 'กับข้าว': '🍳', 'ของหวาน': '🍮', 'ผลไม้': '🍉', 'เครื่องดื่ม': '🥤', 'สากล': '🍔', 'เซเว่น': '🏪', 'ของฉัน': '⭐' };
+const CAT_IC = { 'ข้าวจานเดียว': '🍛', 'เส้น': '🍜', 'แกงและต้ม': '🥘', 'กับข้าว': '🍳', 'ของหวาน': '🍮', 'ผลไม้': '🍉', 'เครื่องดื่ม': '🥤', 'สากล': '🍔', 'เซเว่น': '🏪', 'ของฉัน': '⭐', 'ไก่': '🍗', 'สุขภาพ': '🥗' };
 let PHIDX = null;
 function photoIndex() {
   if (PHIDX) return PHIDX;
