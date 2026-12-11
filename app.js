@@ -761,9 +761,18 @@ function addText(el, pre = '') {
     }
   };
 }
+// รูปประกอบในผลค้นหา: ใช้รูปที่ผู้ใช้เคยถ่ายเมนูนั้นเอง ไม่มีก็แสดงไอคอนหมวด
+const CAT_IC = { 'ข้าวจานเดียว': '🍛', 'เส้น': '🍜', 'แกงและต้ม': '🥘', 'กับข้าว': '🍳', 'ของหวาน': '🍮', 'ผลไม้': '🍉', 'เครื่องดื่ม': '🥤', 'สากล': '🍔', 'เซเว่น': '🏪', 'ของฉัน': '⭐' };
+let PHIDX = null;
+function photoIndex() {
+  if (PHIDX) return PHIDX;
+  PHIDX = {};
+  Object.keys(S.log).sort().forEach(d => S.log[d].forEach(e => { if (!e.photo) return; [e.name, e.gname].filter(Boolean).forEach(n => { PHIDX[n.trim().toLowerCase()] = e.gid; }); }));
+  return PHIDX;
+}
 function foodRow(f, i) {
-  const fav = S.favs.some(x => x.name === f.name);
-  return `<div class="row"><button class="res" data-i="${i}"><span class="nm"><b>${esc(f.name)}</b>${f.src7 ? `<span class="tag ${f.src7 === 'label' ? 'ok' : ''}">${f.src7 === 'label' ? 'ฉลาก' : '~ประมาณ'}</span>` : ''}<div class="mute xs">${esc(f.serving || '')}${f.g ? ` · ${fmt(f.g)} ก.` : ''} · P ${fmt(f.p)} C ${fmt(f.c)} F ${fmt(f.f)}</div></span><span class="k">${fmt(f.kcal)}</span></button><button class="icon-btn star ${fav ? 'on' : ''}" data-fav="${i}" aria-label="${fav ? 'เอาออกจาก' : 'เพิ่มเป็น'}เมนูโปรด">${icon('star')}</button></div>`;
+  const fav = S.favs.some(x => x.name === f.name), ph = photoIndex()[f.name.trim().toLowerCase()];
+  return `<div class="row"><button class="res" data-i="${i}"><span class="fthumb" ${ph ? `data-photo="${ph}"` : ''}>${CAT_IC[f.cat] || '🍽️'}</span><span class="nm"><b>${esc(f.name)}</b>${f.src7 ? `<span class="tag ${f.src7 === 'label' ? 'ok' : ''}">${f.src7 === 'label' ? 'ฉลาก' : '~ประมาณ'}</span>` : ''}<div class="mute xs">${esc(f.serving || '')}${f.g ? ` · ${fmt(f.g)} ก.` : ''} · P ${fmt(f.p)} C ${fmt(f.c)} F ${fmt(f.f)}</div></span><span class="k">${fmt(f.kcal)}</span></button><button class="icon-btn star ${fav ? 'on' : ''}" data-fav="${i}" aria-label="${fav ? 'เอาออกจาก' : 'เพิ่มเป็น'}เมนูโปรด">${icon('star')}</button></div>`;
 }
 function toggleFav(f) {
   const i = S.favs.findIndex(x => x.name === f.name);
@@ -771,6 +780,7 @@ function toggleFav(f) {
   save();
 }
 function addSearch(el) {
+  PHIDX = null;
   el.innerHTML = `<input id="sq" type="search" placeholder="ค้นหา เช่น กะเพรา, ก๋วยเตี๋ยว, pizza" value="${esc(ADD.q)}" autocomplete="off">
     <div class="chips" style="margin:10px 0 4px">${CATS.map(c => `<button class="chip" data-cat="${esc(c)}" aria-pressed="${c === ADD.cat}">${esc(c)}</button>`).join('')}</div><div id="sres"></div>`;
   const draw = () => {
@@ -780,6 +790,7 @@ function addSearch(el) {
     const list = pool.filter(f => (ADD.cat === 'ทั้งหมด' || f.cat === ADD.cat) && (!q || q.split(/\s+/).every(w => f.kw.includes(w)))).sort((a, b) => q ? score(a) - score(b) : 0).slice(0, 60);
     $('#sres').innerHTML = (list.length ? `<div class="card" style="padding:6px 14px;margin-top:8px">${list.map(foodRow).join('')}</div>` : `<p class="mute" style="margin-top:12px">ไม่เจอ "${esc(ADD.q)}" ในฐานข้อมูล</p>`) +
       (q ? `<button class="btn line full" id="askAI" style="margin-top:12px">${icon('sparkle')} ให้ AI คำนวณ "${esc(ADD.q.trim())}"</button>` : '');
+    fillThumbs($('#sres'));
     $$('#sres [data-i]').forEach(b => b.onclick = () => { const f = list[+b.dataset.i]; openReview({ title: f.name, items: [itemFrom(f, 'db')], meal: ADD.meal, src: 'db' }); });
     $$('#sres [data-fav]').forEach(b => b.onclick = () => { toggleFav(list[+b.dataset.fav]); draw(); });
     $('#askAI')?.addEventListener('click', () => { ADD.mode = 'text'; renderAdd(); addText($('#addBody'), ADD.q.trim()); });
@@ -931,7 +942,7 @@ function renderReview() {
   const b = ADD.sh.body, nut = RV.items.map(itemNut), t = sumNut(nut);
   const ai = RV.items.filter(i => i.conf != null), conf = ai.length ? ai.reduce((a, i, k) => a + i.conf * (itemNut(i).kcal + 1), 0) / ai.reduce((a, i) => a + itemNut(i).kcal + 1, 0) : null;
   const tc = t.p * 4 + t.c * 4 + t.f * 9 || 1;
-  b.innerHTML = `${RV.big || RV.photo ? `<img class="rv-photo" src="${RV.big || RV.photo}" alt="รูปอาหาร">` : ''}
+  b.innerHTML = `${RV.big || RV.photo ? `<img class="rv-photo" src="${RV.big || RV.photo}" alt="รูปอาหาร">` : `<label class="addpic">📷 เพิ่มรูปประกอบ <span class="mute xs">ครั้งหน้าค้นหาเมนูนี้จะเห็นรูปนี้</span><input type="file" accept="image/*" id="rvPic" hidden></label>`}
   <div class="rv-head" style="margin-top:14px"><div style="flex:1"><input class="rv-title" id="rvT" value="${esc(RV.title)}" aria-label="ชื่อมื้อ" maxlength="80">
     ${conf != null ? `<span class="conf"><i style="background:${confColor(conf)}"></i>AI มั่นใจ${conf >= 0.75 ? 'สูง' : conf >= 0.5 ? 'ปานกลาง' : 'ต่ำ'} ${Math.round(conf * 100)}%</span>` : ''}</div>
     <div style="text-align:right"><div class="num">${fmt(t.kcal)}</div><div class="mute sm">kcal</div></div></div>
@@ -966,6 +977,7 @@ function renderReview() {
   $$('[data-more]', b).forEach(x => x.onclick = () => addMore(x.dataset.more));
   $('#rvWgo').onclick = () => { const w = +$('#rvW').value; if (!(w > 0)) { $('#rvW').focus(); return; } if (scaleToWeight(RV.items, w)) { RV.recalcInfo = `⚖️ ปรับทุกรายการให้รวม ${fmt(w, 1)} ก. ตามที่ชั่งได้ (สัดส่วนเดิม)`; upd(); } };
   $('#rvNote').oninput = e => RV.note = e.target.value;
+  $('#rvPic')?.addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; try { const img = await loadBitmap(f); const n = $('#rvNote')?.value; if (n != null) RV.note = n; RV.photo = toJpeg(img, 240, 0.8); RV.big = toJpeg(img, 1024, 0.82); RV.photoShared = true; RV.bigNew = true; renderReview(); } catch { toast('เปิดรูปไม่ได้'); } });
   $('#rvFresh')?.addEventListener('click', () => { const f = RV.reanalyze; RV = null; ADD.mode = 'photo'; renderAdd(); f(); });
   $('#rvRe')?.addEventListener('click', async () => {
     const note = $('#rvNote').value.trim(); RV.note = note;
@@ -1013,9 +1025,9 @@ async function saveReview() {
   });
   if (RV.photo && (!RV.gid || RV.photoShared)) { await IDB.put(gid, RV.photo); thumbCache[gid] = RV.photo; }
   (RV.extraPhotos || []).forEach((ph, i) => IDB.put(`${gid}:x${i}`, ph));
-  if (RV.big && !RV.gid) await IDB.put(gid + ':big', toSmaller(RV.big));
+  if (RV.big && (!RV.gid || RV.bigNew)) await IDB.put(gid + ':big', toSmaller(RV.big));
   if (RV.hash && !RV.gid) S.imgMem = [{ h: RV.hash, gid, d }, ...(S.imgMem || []).filter(m => m.gid !== gid)].slice(0, 300);
-  save(); ADD.sh.close(); RV = null;
+  PHIDX = null; save(); ADD.sh.close(); RV = null;
   if (location.hash !== '#home' && location.hash !== '') location.hash = '#home'; else rerender();
   toast('บันทึกแล้ว');
 }
