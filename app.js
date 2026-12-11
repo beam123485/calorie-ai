@@ -69,10 +69,17 @@ const DB = (window.FOODS || []).map((r, i) => {
   const [name, kw, serving, g, p, c, f, fib, na, cat, alc = 0] = r;
   return { id: 'db' + i, name, kw: (name + ' ' + kw).toLowerCase(), serving, g, p, c, f, fib, na, cat, kcal: Math.round(4 * p + 4 * c + 9 * f + 7 * alc), sug: 0 };
 });
-const CATS = ['ทั้งหมด', ...new Set(DB.map(x => x.cat))];
+// สินค้าเซเว่น: kcal ตามฉลาก, ถ้าไม่รู้น้ำหนัก ใช้หน่วย "ส่วน"
+(window.FOODS_7 || []).forEach((r, i) => {
+  const [name, serving, g, p, c, f, na, kcal, src] = r;
+  DB.push({ id: 's7' + i, name, kw: (name + ' เซเว่น 7-11 711 seven eleven ' + serving).toLowerCase(), serving, g: g || 0, p, c, f, fib: 0, na, cat: 'เซเว่น', kcal, sug: 0, src7: src });
+});
+const CATS = ['ทั้งหมด', 'เซเว่น', ...new Set(DB.map(x => x.cat).filter(c => c !== 'เซเว่น'))];
 // รายการพร้อมค่าตั้งต้น -> item ที่ปรับกรัมได้
 function itemFrom(o, src) {
-  return { name: o.name, sub: o.serving || '', g0: o.g || 100, g: o.g || 100, src, conf: o.conf ?? null, basis: o.basis || '',
+  if (!o.g) return { name: o.name, sub: o.serving || '', g0: 1, g: 1, unit: 'ส่วน', src, conf: null, basis: o.src7 && o.src7 !== 'label' ? 'แคลอรี่จากฉลาก/รีวิว · สารอาหารโดยประมาณ' : '',
+    base: { kcal: o.kcal, p: o.p || 0, c: o.c || 0, f: o.f || 0, fib: o.fib || 0, sug: o.sug || 0, na: o.na || 0 } };
+  return { name: o.name, sub: o.serving || '', g0: o.g || 100, g: o.g || 100, src, conf: o.conf ?? null, basis: o.basis || (o.src7 && o.src7 !== 'label' ? 'แคลอรี่จากฉลาก/รีวิว · สารอาหารโดยประมาณ' : ''),
     base: { kcal: o.kcal, p: o.p || 0, c: o.c || 0, f: o.f || 0, fib: o.fib || 0, sug: o.sug || 0, na: o.na || 0 } };
 }
 const NUTS = ['kcal', 'p', 'c', 'f', 'fib', 'sug', 'na'];
@@ -299,7 +306,7 @@ function nameSim(a, b) {
 function dishMemory(name) {
   const hits = []; const cut = addDays(TODAY(), -120);
   for (const [d, es] of Object.entries(S.log)) { if (d < cut) continue;
-    for (const e of es) if (e.grams > 0 && e.kcal > 0 && e.src !== 'v1' && nameSim(name, e.name) >= 0.72) hits.push(e); }
+    for (const e of es) if (e.grams > 0 && e.kcal > 0 && e.src !== 'v1' && e.unit !== 'ส่วน' && nameSim(name, e.name) >= 0.72) hits.push(e); }
   if (!hits.length) return null;
   const sum = k => hits.reduce((a, e) => a + (e[k] || 0) / e.grams, 0) / hits.length;
   return { n: hits.length, grams: hits.reduce((a, e) => a + e.grams, 0) / hits.length, dens: { kcal: sum('kcal'), p: sum('p'), c: sum('c'), f: sum('f'), fib: sum('fib'), sug: sum('sug'), na: sum('na') } };
@@ -318,9 +325,27 @@ function applyDishMemory(items) {
   }
   return used;
 }
-function smartItems(j) {
-  const items = itemsFromAI(j), a = applyDishMemory(items), b = applyLearning(items);
-  return { items, info: a || b ? `🧠 แอปปรับ ${Math.max(a, b)} รายการให้ตรงกับที่คุณเคยบันทึก` : '' };
+// กันน้ำมันหาย: เมนูผัด/ทอด/เจียว ที่ AI ไม่ได้นับน้ำมันแยก และไขมันรวมต่ำผิดปกติ
+function oilGuard(items, dish) {
+  const text = [dish, ...items.map(i => i.name)].join(' ');
+  if (items.some(i => /น้ำมัน|oil/i.test(i.name))) return 0;
+  if (!/ผัด|คั่ว|ทอด|เจียว|กะเพรา|กระเพรา|fried/i.test(text) || /คลีน|clean|ไม่ใช้น้ำมัน|อบลมร้อน/i.test(text)) return 0;
+  const fat = items.reduce((a, i) => a + itemNut(i).f, 0);
+  if (fat >= 14) return 0;
+  items.push({ name: 'น้ำมันที่ใช้ปรุง', sub: 'แอปเพิ่มให้', g0: 10, g: 10, src: 'ai', conf: 0.6, unit: undefined,
+    basis: 'AI ไม่ได้นับน้ำมันที่ใช้ผัด/ทอด ร้านทั่วไปใช้ราว 1 ช้อนโต๊ะ (10–15 ก.) · ลบหรือปรับได้', base: { kcal: 90, p: 0, c: 0, f: 10, fib: 0, sug: 0, na: 0 } });
+  return 1;
+}
+function scaleToWeight(items, W) {
+  const gi = items.filter(i => i.unit !== 'ส่วน'), sum = gi.reduce((a, i) => a + i.g, 0);
+  if (!(W > 0) || !sum) return false;
+  const k = W / sum; gi.forEach(i => { i.g = Math.max(1, Math.round(i.g * k * 10) / 10); }); return true;
+}
+function smartItems(j, weighed) {
+  const items = itemsFromAI(j), a = applyDishMemory(items), b = applyLearning(items), o = oilGuard(items, j.dish);
+  const w = weighed && scaleToWeight(items, weighed);
+  const info = [a || b ? `🧠 ปรับ ${Math.max(a, b)} รายการตามที่คุณเคยบันทึก` : '', o ? '🫗 เพิ่มน้ำมันที่ใช้ปรุงให้ (AI ไม่ได้นับ)' : '', w ? `⚖️ ปรับให้รวมเท่าที่ชั่งได้ ${fmt(weighed, 1)} ก.` : ''].filter(Boolean).join(' · ');
+  return { items, info };
 }
 function itemsFromAI(j) {
   return j.items.map(x => ({
@@ -677,8 +702,9 @@ function addPhoto(el) {
     <p class="mute sm" style="margin:4px 0 16px">ถ่ายจากด้านบนหรือเฉียงเล็กน้อย ให้เห็นจาน/ช้อนเพื่อกะขนาด ใส่หลายจานในรูปเดียวได้</p>
     <div class="row wrap" style="justify-content:center"><label class="btn shine">${icon('camera')} ถ่ายรูป<input type="file" accept="image/*" capture="environment" hidden id="pCam"></label>
     <label class="btn line">${icon('image')} เลือกจากคลังภาพ<input type="file" accept="image/*" hidden id="pLib"></label></div></div>
-    <label class="f" style="margin-top:14px">บอก AI เพิ่ม (ไม่บังคับ)<input id="pHint" placeholder="เช่น กินไปครึ่งจาน, ไม่กินหนัง, หวานน้อย" maxlength="200"></label>`;
-  const go = f => f && f.type.startsWith('image/') && runPhoto(f, $('#pHint').value);
+    <div class="row" style="gap:8px;margin-top:14px;align-items:flex-end"><label class="f" style="flex:2">บอก AI เพิ่ม (ไม่บังคับ)<input id="pHint" placeholder="เช่น ไม่กินหนัง, หวานน้อย, ร้านคลีน" maxlength="200"></label>
+      <label class="f" style="flex:1">⚖️ ชั่งได้ (ก.)<input id="pW" type="number" inputmode="decimal" step="any" min="1" max="5000" placeholder="ไม่บังคับ"></label></div>`;
+  const go = f => { if (!f || !f.type.startsWith('image/')) return; const w = +$('#pW').value || 0; runPhoto(f, [$('#pHint').value.trim(), w ? `Measured total weight of all food (without container): ${w} g` : ''].filter(Boolean).join('. '), { weighed: w }); };
   $('#pCam').onchange = e => go(e.target.files[0]); $('#pLib').onchange = e => go(e.target.files[0]);
   const d = $('#drop');
   d.ondragover = e => { e.preventDefault(); d.classList.add('on'); }; d.ondragleave = () => d.classList.remove('on');
@@ -695,7 +721,7 @@ async function runPhoto(file, hint, opts = {}) {
       recalcInfo: `📸 รูปนี้เคยบันทึกแล้ว (${thDate(same.d)}) ใช้ค่าเดิมเพื่อให้ตัวเลขคงที่`, reanalyze: () => runPhoto(file, hint, { force: true }) });
     return;
   }
-  if (same?.cached) { const r = smartItems(same.cached); openReview({ title: same.cached.dish, items: r.items, photo: thumb, big, hash: h, meal: ADD.meal, assumptions: same.cached.assumptions, tip: same.cached.tip, src: 'ai', recalcInfo: '📸 รูปนี้เคยวิเคราะห์แล้ว ใช้ผลเดิม' + (r.info ? ' · ' + r.info : ''), reanalyze: () => runPhoto(file, hint, { force: true }) }); return; }
+  if (same?.cached) { const r = smartItems(same.cached, opts.weighed); openReview({ title: same.cached.dish, items: r.items, photo: thumb, big, hash: h, meal: ADD.meal, assumptions: same.cached.assumptions, tip: same.cached.tip, src: 'ai', recalcInfo: '📸 รูปนี้เคยวิเคราะห์แล้ว ใช้ผลเดิม' + (r.info ? ' · ' + r.info : ''), reanalyze: () => runPhoto(file, hint, { force: true }) }); return; }
   const msgs = ['กำลังแยกอาหารในจาน…', 'กำลังกะปริมาณจากขนาดจาน…', 'กำลังคำนวณโปรตีน คาร์บ ไขมัน…', 'เกือบเสร็จแล้ว…'];
   el.innerHTML = `<div class="scan"><img src="${big}" alt="รูปอาหาร"><div class="msg" id="aiMsg">${msgs[0]}</div></div><div class="stack" style="margin-top:14px"><div class="skel" style="width:60%"></div><div class="skel"></div><div class="skel" style="width:80%"></div></div>`;
   let i = 0; const timer = setInterval(() => { const m = $('#aiMsg'); if (m) m.textContent = msgs[Math.min(++i, msgs.length - 1)]; }, 2200);
@@ -704,7 +730,7 @@ async function runPhoto(file, hint, opts = {}) {
     clearInterval(timer);
     if (j.is_food) { rememberAI('img:' + h, j); save(); }
     if (!j.is_food) { el.innerHTML = `<div class="scan still"><img src="${big}" alt=""></div><div class="note" style="margin-top:12px">ไม่เห็นอาหารในรูปนี้ ลองถ่ายใหม่ให้เห็นจานชัดๆ หรือ <a href="#" id="toText">พิมพ์บอกแทน</a></div>`; $('#toText').onclick = e => { e.preventDefault(); ADD.mode = 'text'; renderAdd(); }; return; }
-    const r = smartItems(j);
+    const r = smartItems(j, opts.weighed);
     openReview({ title: j.dish, items: r.items, photo: thumb, big, hash: h, meal: ADD.meal, assumptions: j.assumptions, tip: j.tip, src: 'ai', recalcInfo: r.info });
   } catch (e) {
     clearInterval(timer);
@@ -737,7 +763,7 @@ function addText(el, pre = '') {
 }
 function foodRow(f, i) {
   const fav = S.favs.some(x => x.name === f.name);
-  return `<div class="row"><button class="res" data-i="${i}"><span class="nm"><b>${esc(f.name)}</b><div class="mute xs">${esc(f.serving || '')}${f.g ? ` · ${fmt(f.g)} ก.` : ''} · P ${fmt(f.p)} C ${fmt(f.c)} F ${fmt(f.f)}</div></span><span class="k">${fmt(f.kcal)}</span></button><button class="icon-btn star ${fav ? 'on' : ''}" data-fav="${i}" aria-label="${fav ? 'เอาออกจาก' : 'เพิ่มเป็น'}เมนูโปรด">${icon('star')}</button></div>`;
+  return `<div class="row"><button class="res" data-i="${i}"><span class="nm"><b>${esc(f.name)}</b>${f.src7 ? `<span class="tag ${f.src7 === 'label' ? 'ok' : ''}">${f.src7 === 'label' ? 'ฉลาก' : '~ประมาณ'}</span>` : ''}<div class="mute xs">${esc(f.serving || '')}${f.g ? ` · ${fmt(f.g)} ก.` : ''} · P ${fmt(f.p)} C ${fmt(f.c)} F ${fmt(f.f)}</div></span><span class="k">${fmt(f.kcal)}</span></button><button class="icon-btn star ${fav ? 'on' : ''}" data-fav="${i}" aria-label="${fav ? 'เอาออกจาก' : 'เพิ่มเป็น'}เมนูโปรด">${icon('star')}</button></div>`;
 }
 function toggleFav(f) {
   const i = S.favs.findIndex(x => x.name === f.name);
@@ -912,10 +938,11 @@ function renderReview() {
   <div class="split" aria-hidden="true"><i style="width:${t.p * 4 / tc * 100}%;background:var(--pro)"></i><i style="width:${t.c * 4 / tc * 100}%;background:var(--carb)"></i><i style="width:${t.f * 9 / tc * 100}%;background:var(--fat)"></i></div>
   <div class="pm" style="font-size:14px"><span class="p">โปรตีน <b>${fmt(t.p, 1)}</b> ก.</span><span class="c">คาร์บ <b>${fmt(t.c, 1)}</b> ก.</span><span class="f">ไขมัน <b>${fmt(t.f, 1)}</b> ก.</span><span>ใยอาหาร ${fmt(t.fib, 1)} ก.</span>${t.sug ? `<span>น้ำตาล ${fmt(t.sug, 1)} ก.</span>` : ''}${t.na ? `<span>โซเดียม ${fmt(t.na)} มก.</span>` : ''}</div>
   ${RV.items.length > 1 || RV.src === 'ai' ? `<div class="row wrap" style="margin-top:12px;gap:6px"><span class="mute sm">กินไปจริง</span>${[[0.25, '¼'], [0.5, '½'], [0.75, '¾'], [1, 'ทั้งหมด']].map(([v, l]) => `<button class="chip" data-por="${v}">${l}</button>`).join('')}</div>` : ''}
-  <section class="card" style="margin-top:14px;padding:4px 16px">${RV.items.map((it, i) => { const n = nut[i];
+  <div class="weigh"><span>⚖️ ชั่งได้จริง</span><input id="rvW" type="number" inputmode="decimal" step="any" min="1" placeholder="${fmt(RV.items.filter(i => i.unit !== 'ส่วน').reduce((a, i) => a + i.g, 0))}"><span class="mute sm">ก.</span><button class="btn line" id="rvWgo">ปรับ</button></div>
+  <section class="card" style="margin-top:10px;padding:4px 16px">${RV.items.map((it, i) => { const n = nut[i];
     return `<div class="item"><div class="nmr"><input value="${esc(it.name)}" data-nm="${i}" aria-label="ชื่อรายการ" maxlength="60"><span class="k">${fmt(n.kcal)} kcal</span><button class="icon-btn" data-rm="${i}" aria-label="ลบรายการ">${icon('trash')}</button></div>
       ${it.sub ? `<div class="mute xs">${esc(it.sub)}</div>` : ''}
-      <div class="step"><button data-st="${i}" data-d="-1" aria-label="ลดปริมาณ">${icon('minus')}</button><input type="number" inputmode="decimal" min="1" value="${Math.round(it.g)}" data-g="${i}" aria-label="${it.unit || 'กรัม'}"><span class="mute sm">${it.unit || 'กรัม'}</span><button data-st="${i}" data-d="1" aria-label="เพิ่มปริมาณ">${icon('plus')}</button>
+      <div class="step"><button data-st="${i}" data-d="-1" aria-label="ลดปริมาณ">${icon('minus')}</button><input type="number" inputmode="decimal" min="1" value="${it.unit === 'ส่วน' ? it.g : Math.round(it.g)}" step="any" data-g="${i}" aria-label="${it.unit || 'กรัม'}"><span class="mute sm">${it.unit || 'กรัม'}</span><button data-st="${i}" data-d="1" aria-label="เพิ่มปริมาณ">${icon('plus')}</button>
         ${it.src === 'db' && it.g0 ? `<span class="mute sm" style="margin-left:auto">${fmt(it.g / it.g0, 2)} ส่วน</span>` : ''}</div>
       <div class="pm"><span class="p">P ${fmt(n.p, 1)}</span><span class="c">C ${fmt(n.c, 1)}</span><span class="f">F ${fmt(n.f, 1)}</span>${it.conf != null ? `<span><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${confColor(it.conf)}"></i> ${Math.round(it.conf * 100)}%</span>` : ''}</div>
       ${it.basis ? `<div class="basis">${esc(it.basis)}</div>` : ''}</div>`; }).join('') || '<p class="mute">ไม่มีรายการ</p>'}</section>
@@ -931,12 +958,13 @@ function renderReview() {
   const upd = () => renderReview();
   $('#rvT').oninput = e => { RV.title = e.target.value; RV.titleEdited = true; };
   $$('[data-nm]', b).forEach(x => x.oninput = () => RV.items[+x.dataset.nm].name = x.value);
-  $$('[data-g]', b).forEach(x => x.onchange = () => { const v = parseFloat(x.value); if (v > 0) { RV.items[+x.dataset.g].g = clamp(v, 1, 5000); upd(); } });
-  $$('[data-st]', b).forEach(x => x.onclick = () => { const it = RV.items[+x.dataset.st], step = it.g >= 200 ? 25 : it.g >= 50 ? 10 : 5; it.g = clamp(Math.round((it.g + step * +x.dataset.d) / step) * step, step, 5000); upd(); });
+  $$('[data-g]', b).forEach(x => x.onchange = () => { const v = parseFloat(x.value); if (v > 0) { RV.items[+x.dataset.g].g = clamp(v, RV.items[+x.dataset.g].unit === 'ส่วน' ? 0.25 : 1, 5000); upd(); } });
+  $$('[data-st]', b).forEach(x => x.onclick = () => { const it = RV.items[+x.dataset.st], step = it.unit === 'ส่วน' ? 0.5 : it.g >= 200 ? 25 : it.g >= 50 ? 10 : 5; it.g = clamp(Math.round((it.g + step * +x.dataset.d) / step) * step, step, 5000); upd(); });
   $$('[data-rm]', b).forEach(x => x.onclick = () => { RV.items.splice(+x.dataset.rm, 1); upd(); });
   $$('[data-por]', b).forEach(x => x.onclick = () => { const k = +x.dataset.por; RV.items.forEach(it => it.g = Math.max(1, Math.round((RV.full?.[RV.items.indexOf(it)] ?? it.g0) * k))); upd(); });
   $$('[data-meal]', b).forEach(x => x.onclick = () => { RV.meal = x.dataset.meal; $$('[data-meal]', b).forEach(y => y.setAttribute('aria-pressed', y === x)); });
   $$('[data-more]', b).forEach(x => x.onclick = () => addMore(x.dataset.more));
+  $('#rvWgo').onclick = () => { const w = +$('#rvW').value; if (!(w > 0)) { $('#rvW').focus(); return; } if (scaleToWeight(RV.items, w)) { RV.recalcInfo = `⚖️ ปรับทุกรายการให้รวม ${fmt(w, 1)} ก. ตามที่ชั่งได้ (สัดส่วนเดิม)`; upd(); } };
   $('#rvNote').oninput = e => RV.note = e.target.value;
   $('#rvFresh')?.addEventListener('click', () => { const f = RV.reanalyze; RV = null; ADD.mode = 'photo'; renderAdd(); f(); });
   $('#rvRe')?.addEventListener('click', async () => {

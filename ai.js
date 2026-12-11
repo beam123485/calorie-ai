@@ -27,6 +27,14 @@ const THAI_REFERENCE = `
 ข้าวเหนียวมะม่วง | 250 | 450 | 6 | 80 | 12
 ชาไทยเย็น 16 oz | 400 | 300 | 4 | 50 | 9
 น้ำมันพืช 1 ช้อนโต๊ะ | 14 | 120 | 0 | 0 | 14
+อกไก่สุก (ย่าง/ผัด ไม่ติดหนัง) 100 ก. | 100 | 165 | 31 | 0 | 3.6
+สะโพกไก่สุกติดหนัง 100 ก. | 100 | 230 | 24 | 0 | 15
+หมูสับสุก 100 ก. | 100 | 260 | 23 | 0 | 18
+หมูกรอบ 100 ก. | 100 | 520 | 20 | 0 | 48
+ข้าวสวยหอมมะลิสุก 100 ก. | 100 | 130 | 2.7 | 28 | 0.3
+กระเทียมเจียว 1 ช้อนโต๊ะ | 8 | 50 | 0.5 | 2 | 4.5
+ไก่คั่วพริกเกลือ ราดข้าว กล่องโฟม | 470 | 720 | 60 | 75 | 18
+ข้าวกล่อง 7-Eleven EZYGO ทั่วไป | 220–300 | 380–470 | 13–25 | 55–73 | 5–15
 `.trim();
 
 const PROMPT = `You are a registered dietitian who specialises in Thai and international food, estimating nutrition for a calorie-tracking app.
@@ -35,10 +43,15 @@ Analyse the meal and return ONLY one JSON object, no markdown.
 Method — follow in order:
 1. List every separately visible or mentioned item: main dish, rice, egg, sides, sauces/dips, soup, drinks, dessert. Count pieces (e.g. 3 skewers = one item with grams for all 3).
 2. Estimate the edible weight in grams of each item using visual scale cues: a standard Thai rice plate is ~23 cm wide, a noodle bowl ~18 cm, a tablespoon 15 ml, one ทัพพี of rice ≈ 55 g cooked. Typical Thai street-food plates hold 150–220 g rice. Do not default to "1 serving"; reason from what is actually there.
-3. For Thai dishes, use values consistent with the Thai Food Composition Database (INMU, Mahidol) and the reference table below; for others use USDA FoodData Central. Include hidden cooking oil (stir-fries and fried items typically absorb 1–2 tbsp per plate), coconut milk, sugar in drinks and sauces.
-4. Give macros for the estimated grams. Calories will be computed from macros (4/4/9, alcohol 7), so make the macros right.
-5. If the user gives a hint (e.g. "ate half", "no skin", "less sweet"), apply it.
-6. If the picture shows no food or drink, set is_food=false and items=[].
+3. For Thai dishes, use values consistent with the Thai Food Composition Database (INMU, Mahidol) and the reference table below; for others use USDA FoodData Central. Use COOKED-weight values for cooked meat and rice (cooked chicken breast ≈165 kcal/100 g, cooked jasmine rice ≈130 kcal/100 g).
+4. Cooking fat is the most common under-estimate, so handle it explicitly: for any stir-fried (ผัด, คั่ว, กะเพรา), deep-fried (ทอด) dish or a dish topped with fried garlic/shallot (กระเทียมเจียว, หอมเจียว), add a SEPARATE item named "น้ำมันที่ใช้ปรุง" with its grams of oil. Thai street/food-stall plates typically use 10–20 g oil (1–1.5 tbsp) per plate; shops labelled healthy/คลีน 3–7 g. Do not hide this oil inside the meat item and do not omit it. Also count coconut milk, sugar in drinks and sauces.
+5. Takeaway foam box (กล่องโฟม) usually holds 180–250 g cooked rice; "พิเศษ" means about 1.5× the normal meat. Thai street dishes usually contain 900–1,600 mg sodium per plate.
+6. If a nutrition label, packaged product or a 7-Eleven box (EZYGO, EZY Choice, CP etc.) is visible, read and use its label values per pack instead of estimating.
+7. If the user states a measured total weight, make the item grams add up to that weight.
+8. Be realistic, not optimistic: when unsure between two portion sizes, choose the middle, never the lower bound.
+9. Give macros for the estimated grams. Calories will be computed from macros (4/4/9, alcohol 7), so make the macros right.
+10. If the user gives a hint (e.g. "ate half", "no skin", "less sweet"), apply it.
+11. If the picture shows no food or drink, set is_food=false and items=[].
 
 Reference values (Thai, per typical serving: name | grams | kcal | protein g | carb g | fat g):
 ${THAI_REFERENCE}

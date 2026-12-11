@@ -356,3 +356,5 @@ input[type=range]{flex:1;min-height:0;padding:0;border:0;accent-color:var(--bran
 .add-more-row button svg{color:var(--brand)}
 .append-bar{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:10px 12px;margin-bottom:12px;border-radius:14px;border:1px solid color-mix(in oklab,var(--brand) 35%,var(--line));background:var(--brand-soft);color:var(--ink);cursor:pointer}
 .append-bar span{display:grid}.append-bar small{color:var(--mute);font-size:12.5px}
+.tag{display:inline-block;margin-left:6px;font-size:11px;font-weight:600;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--mute);vertical-align:2px}.tag.ok{color:var(--ok);border-color:color-mix(in oklab,var(--ok) 40%,var(--line))}
+.weigh{display:flex;align-items:center;gap:8px;margin-top:12px;padding:8px 10px;border:1px solid var(--line);border-radius:14px;background:var(--card)}.weigh input{width:96px;min-height:38px;text-align:center;padding:4px}.weigh .btn{min-height:38px;padding:4px 14px;margin-left:auto}.weigh>span:first-child{font-weight:600;font-size:14px}
